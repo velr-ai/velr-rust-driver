@@ -220,9 +220,19 @@ Square brackets in a signature denote optional arguments.
 | `value IN list` | List membership. |
 | `value IS NULL`, `value IS NOT NULL` | Explicit null tests. |
 
-`range` accepts integer and finite floating-point arguments, truncating floats
-toward zero. The resulting step must be nonzero. Strings, booleans, and null
-arguments raise `ArgumentError`.
+In the Velr profile, `range` accepts integer and finite floating-point arguments,
+truncating floats toward zero. The openCypher profile requires integers. The
+resulting step must be nonzero. Strings, booleans, and null arguments raise
+`ArgumentError`.
+
+`size(range(...))` computes the length directly. A materialized range must fit
+the connection's value size limit. Smaller bounds or a larger step can reduce
+the generated list.
+
+`UNWIND` emits one row for a scalar value, one row per list element, and zero rows
+for null. Use `UNWIND BIND('name')` to read a named binding. In the Velr profile,
+a parenthesized SQL relation written directly as a string literal is also a
+legacy relation source. A string supplied as a query parameter is a scalar.
 
 ### Strings and conversions
 

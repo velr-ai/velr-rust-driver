@@ -187,10 +187,11 @@ fn connection_query_retains_transaction_bound_arrow_data_or_rejects_nested_execu
             assert_eq!(values, [7, 11, 13]);
         }
         Err(error) => {
+            assert_eq!(error.kind(), velr::ErrorKind::HandleState, "{error}");
             assert!(
                 error
                     .message
-                    .contains("cannot start a transaction within a transaction"),
+                    .contains("Run the query on the transaction handle"),
                 "unexpected nested connection query error: {}",
                 error.message
             );

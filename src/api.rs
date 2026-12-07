@@ -180,6 +180,22 @@ pub struct Api {
         *const u8,
         *mut *mut c_char,
     ) -> velr_code,
+    pub velr_query_params_set_row_map_packed_columns_u8_u32_v2: unsafe extern "C" fn(
+        *mut velr_query_params,
+        velr_strview,
+        usize,
+        *const velr_strview,
+        usize,
+        *const u8,
+        *const i64,
+        *const f64,
+        *const u32,
+        *const u32,
+        *const u8,
+        usize,
+        *const u8,
+        *mut *mut c_char,
+    ) -> velr_code,
     pub velr_schema_version: Option<
         unsafe extern "C" fn(*mut velr_db, *mut i32, *mut *mut c_char) -> velr_code,
     >,
@@ -414,6 +430,22 @@ pub struct Api {
         *mut *mut c_char,
     ) -> velr_code,
     pub velr_table_python_rows_with_paths_malloc: unsafe extern "C" fn(
+        *mut velr_table,
+        *const usize,
+        usize,
+        *mut *mut u8,
+        *mut usize,
+        *mut *mut c_char,
+    ) -> velr_code,
+    pub velr_table_python_rows_with_sparse_paths_malloc: unsafe extern "C" fn(
+        *mut velr_table,
+        *const usize,
+        usize,
+        *mut *mut u8,
+        *mut usize,
+        *mut *mut c_char,
+    ) -> velr_code,
+    pub velr_table_python_rows_with_numeric_prefix_malloc: unsafe extern "C" fn(
         *mut velr_table,
         *const usize,
         usize,
@@ -748,6 +780,14 @@ impl Api {
                 )
                     .as_bytes(),
             )?,
+            velr_query_params_set_row_map_packed_columns_u8_u32_v2: get(
+                lib,
+                concat!(
+                    stringify!(velr_query_params_set_row_map_packed_columns_u8_u32_v2),
+                    "\0"
+                )
+                    .as_bytes(),
+            )?,
             velr_schema_version: get_optional(
                 lib,
                 concat!(stringify!(velr_schema_version), "\0").as_bytes(),
@@ -920,6 +960,20 @@ impl Api {
             velr_table_python_rows_with_paths_malloc: get(
                 lib,
                 concat!(stringify!(velr_table_python_rows_with_paths_malloc), "\0")
+                    .as_bytes(),
+            )?,
+            velr_table_python_rows_with_sparse_paths_malloc: get(
+                lib,
+                concat!(
+                    stringify!(velr_table_python_rows_with_sparse_paths_malloc), "\0"
+                )
+                    .as_bytes(),
+            )?,
+            velr_table_python_rows_with_numeric_prefix_malloc: get(
+                lib,
+                concat!(
+                    stringify!(velr_table_python_rows_with_numeric_prefix_malloc), "\0"
+                )
                     .as_bytes(),
             )?,
             velr_rows_next: get(

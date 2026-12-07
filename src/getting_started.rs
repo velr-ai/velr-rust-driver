@@ -549,4 +549,4 @@
 //!
 //! The Rust binding source is MIT licensed. Bundled runtime binaries may be used
 //! and redistributed unmodified under their separate runtime license. See
-//! [LICENSE](https://docs.rs/crate/velr/0.2.67/source/LICENSE) and [LICENSE.runtime](https://docs.rs/crate/velr/0.2.67/source/LICENSE.runtime).
+//! [LICENSE](https://docs.rs/crate/velr/0.2.68/source/LICENSE) and [LICENSE.runtime](https://docs.rs/crate/velr/0.2.68/source/LICENSE.runtime).
