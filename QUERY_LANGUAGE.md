@@ -240,6 +240,7 @@ legacy relation source. A string supplied as a query parameter is a scalar.
 |---|---|
 | `toInteger(value)` | Integer conversion. |
 | `toFloat(value)` | Floating-point conversion. |
+| `toFloatList(value)` | Convert a vector or list to a list of floats. Null input returns null. List elements that cannot be converted become null. Other input types raise a type error. |
 | `toBoolean(value)` | Boolean conversion. |
 | `toBooleanOrNull(value)` | Boolean conversion with null for unsupported inputs. |
 | `toString(value)` | String conversion. |
@@ -248,6 +249,8 @@ legacy relation source. A string supplied as a query parameter is a scalar.
 | `trim(text)` | String with surrounding whitespace removed. |
 | `substring(text, start[, length])` | Substring from a zero-based start. |
 | `replace(text, search, replacement)` | String with matching text replaced. |
+| `text.byteCount(text[, charset])` | Number of UTF-8 bytes as an integer. Omit the charset or pass `'UTF-8'` or `'UTF8'` (case-insensitive). Null and non-string arguments raise a type error. Other charsets raise an argument error. |
+| `string.regexReplace(text, pattern, replacement)` | Replace all non-overlapping regex matches, including empty matches. Null in any argument returns null. Other arguments must be strings. |
 | `left(text, length)`, `right(text, length)` | Prefix or suffix counted in Unicode code points. |
 | `split(text, delimiter)` | List of substrings. |
 
@@ -269,6 +272,21 @@ raise `TypeError` with `toBoolean` and return null with `toBooleanOrNull`.
 [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax). Inline flags
 such as `(?i)` are supported; lookaround and backreferences are unsupported.
 A null or non-string operand returns null. Invalid patterns raise a query error.
+
+`string.regexReplace` uses the same pattern syntax as `=~` and searches anywhere
+in the text. Replacement templates accept `$0` for the whole match, `$1` and
+higher numbers for capture groups, and `${name}` for a named group. A backslash
+quotes the following replacement character. An unmatched optional group inserts
+an empty string. An invalid replacement reference raises an error when a match
+uses it. Velr handles empty matches at Unicode code-point boundaries.
+
+```cypher
+RETURN text.byteCount('é😀') AS bytes,
+       string.regexReplace('a1 b2', '([a-z])([0-9])', '$2$1') AS swapped
+```
+
+This returns `6` and `'1a 2b'`.
+
 
 ```cypher
 RETURN toFloat('1.5') AS number, toBoolean('true') AS enabled,
@@ -357,8 +375,10 @@ RETURN count(*) AS count, sum(value) AS total, avg(value) AS average,
 | `duration.inMonths(a, b)`, `duration.inDays(a, b)`, `duration.inSeconds(a, b)` | Difference expressed in the requested unit. |
 | `date.truncate(unit, value, fields)`, `time.truncate(unit, value, fields)`, `localtime.truncate(unit, value, fields)`, `datetime.truncate(unit, value, fields)`, `localdatetime.truncate(unit, value, fields)` | Truncated value with optional component overrides in the required third map argument. |
 
-Temporal component names are case-insensitive: `epochseconds` and `epochSeconds`
-refer to the same component. For truncation, supply `{}` when no overrides are
+Temporal component names are case-insensitive. `dayOfWeek` and `weekDay` both
+return the ISO weekday, from 1 for Monday to 7 for Sunday. Reading an unknown
+component from a temporal value raises an error naming the component.
+For truncation, supply `{}` when no overrides are
 needed. Named timezones can be passed through a map such as
 `datetime({timezone: 'Etc/UTC'})`.
 
@@ -452,6 +472,10 @@ Query errors identify the invalid index, vector, filter, analyzer, or pagination
 value and provide repair guidance. Use `SHOW INDEXES` to check an index's name
 and family; choose `VECTOR INDEX` or `FULLTEXT INDEX` accordingly.
 
+For range indexes created by older releases that did not record the declared
+label or relationship type, `SHOW INDEXES` returns null for `labelsOrTypes`.
+To record the target, recreate the index using its original Cypher declaration.
+
 ### Fulltext search
 
 ```cypher
@@ -464,7 +488,7 @@ RETURN node, score
 ```
 
 Search text supports terms, quoted phrases, property scoping (`title:graph`),
-`AND`/`OR` and grouping, required/excluded terms (`+graph -draft`), phrase slop
+`AND`/`OR` and grouping, exclusions (`graph AND NOT draft` or `+graph -draft`), phrase slop
 (`"vector search"~2`), term prefixes (`vec*`), phrase prefixes
 (`"vector sea"*`), boosts (`title:graph^2.0`), and `*` to match all indexed nodes.
 Adjacent terms use `OR`. A field scope applies to the next term or phrase only.

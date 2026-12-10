@@ -410,9 +410,10 @@ fn append_string_payload(out: &mut Vec<u8>, value: &str) {
 }
 
 fn append_bytes_terminated(out: &mut Vec<u8>, bytes: &[u8]) {
-    for byte in bytes {
-        out.push(0x01);
-        out.push(*byte);
+    // Reserve the entire escaped payload once, including its terminator.
+    out.reserve(bytes.len() * 2 + 1);
+    for &byte in bytes {
+        out.extend_from_slice(&[0x01, byte]);
     }
     out.push(RANK_EMPTY);
 }

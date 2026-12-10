@@ -15,6 +15,7 @@ default = ["tzdb-system"]
 tzdb-system = [
     "jiff/tz-system",
     "jiff/tz-fat",
+    "jiff/tzdb-bundle-platform",
     "jiff/tzdb-zoneinfo",
     "jiff/tzdb-concatenated",
 ]

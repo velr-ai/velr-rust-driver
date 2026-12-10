@@ -39,6 +39,21 @@ pub struct Api {
             *mut *mut c_char,
         ) -> velr_code,
     >,
+    pub velr_open_with_busy_timeout: unsafe extern "C" fn(
+        *const c_char,
+        *const velr_extension_config,
+        usize,
+        i32,
+        *mut *mut velr_db,
+        *mut *mut c_char,
+    ) -> velr_code,
+    pub velr_open_existing_readonly_with_extensions: unsafe extern "C" fn(
+        *const c_char,
+        *const velr_extension_config,
+        usize,
+        *mut *mut velr_db,
+        *mut *mut c_char,
+    ) -> velr_code,
     pub velr_create: Option<
         unsafe extern "C" fn(
             *const c_char,
@@ -105,6 +120,13 @@ pub struct Api {
     pub velr_query_params_set_text: unsafe extern "C" fn(
         *mut velr_query_params,
         velr_strview,
+        velr_strview,
+        *mut *mut c_char,
+    ) -> velr_code,
+    pub velr_query_params_set_temporal: unsafe extern "C" fn(
+        *mut velr_query_params,
+        velr_strview,
+        u32,
         velr_strview,
         *mut *mut c_char,
     ) -> velr_code,
@@ -698,6 +720,15 @@ impl Api {
                 lib,
                 concat!(stringify!(velr_open_with_extensions), "\0").as_bytes(),
             ),
+            velr_open_with_busy_timeout: get(
+                lib,
+                concat!(stringify!(velr_open_with_busy_timeout), "\0").as_bytes(),
+            )?,
+            velr_open_existing_readonly_with_extensions: get(
+                lib,
+                concat!(stringify!(velr_open_existing_readonly_with_extensions), "\0")
+                    .as_bytes(),
+            )?,
             velr_create: get_optional(
                 lib,
                 concat!(stringify!(velr_create), "\0").as_bytes(),
@@ -747,6 +778,10 @@ impl Api {
             velr_query_params_set_text: get(
                 lib,
                 concat!(stringify!(velr_query_params_set_text), "\0").as_bytes(),
+            )?,
+            velr_query_params_set_temporal: get(
+                lib,
+                concat!(stringify!(velr_query_params_set_temporal), "\0").as_bytes(),
             )?,
             velr_query_params_set_json: get(
                 lib,

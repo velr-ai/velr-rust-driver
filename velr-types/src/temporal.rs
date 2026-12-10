@@ -1471,7 +1471,7 @@ fn date_component(value: &DateValue, key: &str) -> Result<Option<PropertyValue>,
         "weekyear" => integer(value.iso_week_year()? as i64),
         "day" => integer(value.day() as i64),
         "ordinalday" => integer(value.ordinal_day()? as i64),
-        "weekday" => integer(value.iso_day_of_week() as i64),
+        "dayofweek" | "weekday" => integer(value.iso_day_of_week() as i64),
         "dayofquarter" => integer(value.day_of_quarter()? as i64),
         _ => return Ok(None),
     };
