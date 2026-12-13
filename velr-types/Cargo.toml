@@ -1,9 +1,10 @@
 [package]
 name = "velr-types"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Shared public value types for Velr drivers"
 license = "MIT"
+readme = "README.md"
 homepage = "https://velr.ai"
 repository = "https://github.com/velr-ai/velr-rust-driver"
 documentation = "https://docs.rs/velr-types"
@@ -23,7 +24,8 @@ tzdb-bundled = ["tzdb-system", "jiff/tzdb-bundle-always"]
 
 [dependencies]
 jiff = { version = "0.2.23", default-features = false, features = ["std", "alloc"] }
-serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
 
 [lib]
 crate-type = ["rlib"]

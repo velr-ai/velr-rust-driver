@@ -242,9 +242,9 @@ use serde_json::Value as JsonValue;
 use sys as ffi;
 use velr_types::{decode_property_value, StorageValueRef};
 
-/// Typed temporal, spatial, vector, and list values used by embedding callbacks and applications.
+/// Typed property values used by embedding callbacks and applications.
 pub use velr_types::{
-    DateValue, DurationValue, GeographyValue, GeometryShape, GeometryValue, LineStringValue,
+    AffineTransform3Value, CadGeometryValue, DateValue, DurationValue, GeographyValue, GeometryShape, GeometryValue, LineStringValue,
     LinearRingValue, ListIter, ListValue, LocalDateTimeValue, LocalTimeValue, PointValue,
     PolygonValue, Position, PropertyValue, PropertyValueRef, VectorElem, VectorIter, VectorStorage,
     VectorType, VectorValue, ZonedDateTimeValue, ZonedTimeValue,
@@ -566,6 +566,7 @@ pub enum QueryValue {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueryParams {
     values: BTreeMap<String, QueryValue>,
+    cad_values: BTreeMap<String, Arc<[u8]>>,
 }
 
 /// Error returned while constructing or binding query parameters.
@@ -664,26 +665,63 @@ impl QueryParams {
         V: TryIntoQueryValue,
     {
         let name = name.into();
-        if name.is_empty() {
-            return Err(QueryParamError::new("query parameter name cannot be empty"));
-        }
-        if name.starts_with('$') {
-            return Err(QueryParamError::new(
-                "query parameter name should not include the leading `$`",
-            ));
-        }
+        validate_parameter_name(&name)?;
         let value = value.try_into_query_value()?;
         validate_query_value(&value)?;
+        self.cad_values.remove(&name);
         self.values.insert(name, value);
         Ok(())
     }
 
-    /// Get a parameter value by name, without the leading `$`.
+    /// Bind geometry to a top-level named parameter. The name omits the leading `$`.
+    /// A valid binding replaces any earlier value with the same name.
+    ///
+    /// # Errors
+    /// Returns [`QueryParamError`] for an invalid name or geometry. Query execution
+    /// requires a runtime with [`Velr::supports_cad_parameters`]. Bounded curves,
+    /// standalone surfaces, and sectioned sweeps also require
+    /// [`Velr::supports_extended_cad_values`].
+    pub fn with_cad_geometry(
+        self,
+        name: impl Into<String>,
+        value: &CadGeometryValue,
+    ) -> std::result::Result<Self, QueryParamError> {
+        self.with_cad_bytes(name.into(), value.encode_blob())
+    }
+
+    /// Bind an affine transform to a top-level named parameter. The name omits
+    /// the leading `$`. A valid binding replaces any earlier value with the same name.
+    ///
+    /// # Errors
+    /// Returns [`QueryParamError`] for an invalid name or transform. Query execution
+    /// requires a runtime with [`Velr::supports_cad_parameters`].
+    pub fn with_affine_transform3(
+        self,
+        name: impl Into<String>,
+        value: &AffineTransform3Value,
+    ) -> std::result::Result<Self, QueryParamError> {
+        self.with_cad_bytes(name.into(), value.encode_blob())
+    }
+
+    fn with_cad_bytes(
+        mut self,
+        name: String,
+        encoded: std::result::Result<Vec<u8>, velr_types::EncodeError>,
+    ) -> std::result::Result<Self, QueryParamError> {
+        validate_parameter_name(&name)?;
+        let bytes = encoded.map_err(|error| QueryParamError::new(error.to_string()))?;
+        self.values.remove(&name);
+        self.cad_values.insert(name, bytes.into());
+        Ok(self)
+    }
+
+    /// Get an ordinary [`QueryValue`] parameter by name, without the leading `$`.
+    /// CAD parameters use separate typed bindings.
     pub fn get(&self, name: &str) -> Option<&QueryValue> {
         self.values.get(name)
     }
 
-    /// Iterate over parameter names and values in stable key order.
+    /// Iterate over ordinary [`QueryValue`] parameter names and values in stable key order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &QueryValue)> {
         self.values
             .iter()
@@ -692,13 +730,25 @@ impl QueryParams {
 
     /// Return true when the parameter map is empty.
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
+        self.values.is_empty() && self.cad_values.is_empty()
     }
 
-    /// Return the number of named parameters.
+    /// Return the number of named parameters, including typed CAD bindings.
     pub fn len(&self) -> usize {
-        self.values.len()
+        self.values.len() + self.cad_values.len()
     }
+}
+
+fn validate_parameter_name(name: &str) -> std::result::Result<(), QueryParamError> {
+    if name.is_empty() {
+        return Err(QueryParamError::new("query parameter name cannot be empty"));
+    }
+    if name.starts_with('$') {
+        return Err(QueryParamError::new(
+            "query parameter name should not include the leading `$`",
+        ));
+    }
+    Ok(())
 }
 
 /// Build a [`QueryParams`] map with compact syntax.
@@ -1167,6 +1217,21 @@ impl RawQueryParams {
                     .and_then(|hints| hints.get(name))
                     .map(Vec::as_slice),
             )?;
+        }
+        if !params.cad_values.is_empty() {
+            let set_cad = a.velr_query_params_set_cad.ok_or_else(|| {
+                Error::new(
+                    ffi::velr_code::VELR_ESTATE as i32,
+                    "Velr runtime does not support native CAD query parameters",
+                )
+            })?;
+            for (name, bytes) in &params.cad_values {
+                let mut err = std::ptr::null_mut();
+                let rc = unsafe {
+                    set_cad(out.ptr.as_ptr(), raw_strview(name.as_bytes()), raw_strview(bytes), &mut err)
+                };
+                rc_to_result(rc, err)?;
+            }
         }
         Ok(Some(out))
     }
@@ -2986,6 +3051,29 @@ pub struct Velr {
 unsafe impl Send for Velr {}
 
 impl Velr {
+    /// Returns whether this connection's runtime supports native CAD geometry and transforms.
+    /// Check this before binding an Arrow column containing encoded CAD properties.
+    pub fn supports_cad_values(&self) -> bool {
+        velr_api().is_ok_and(|api| api.velr_rows_next_with_cad.is_some())
+    }
+
+    /// Returns whether the runtime supports bounded curves, standalone surfaces,
+    /// and sectioned sweeps as native CAD properties.
+    /// Check this before binding an Arrow column containing these CAD families.
+    pub fn supports_extended_cad_values(&self) -> bool {
+        velr_api().is_ok_and(|api| {
+            api.velr_rows_next_with_cad.is_some()
+                && api
+                    .velr_cad_geometry_revision
+                    .is_some_and(|revision| unsafe { revision() } >= 2)
+        })
+    }
+
+    /// Returns whether this connection's runtime accepts typed CAD query parameters.
+    pub fn supports_cad_parameters(&self) -> bool {
+        velr_api().is_ok_and(|api| api.velr_query_params_set_cad.is_some())
+    }
+
     /// Configure extensions for a new connection.
     ///
     /// A builder with no extensions opens a connection like [`Self::open`].
@@ -4197,6 +4285,7 @@ impl<'conn> TableResult<'conn> {
                 };
                 self.col_count
             ],
+            cad_flags: Vec::new(),
             _table: PhantomData,
             _nosend: PhantomData,
         })
@@ -4288,6 +4377,17 @@ impl Drop for TableResult<'_> {
 
 // -------------------------- RowIter --------------------------
 
+/// A query result cell that preserves native CAD value types.
+#[derive(Debug)]
+pub enum CadCell<'a> {
+    /// A CAD geometry value returned as an individual query column.
+    Geometry(CadGeometryValue),
+    /// A three-dimensional affine transform returned as an individual query column.
+    AffineTransform3(AffineTransform3Value),
+    /// An ordinary borrowed result cell. Nested CAD values in JSON remain JSON.
+    Ordinary(CellRef<'a>),
+}
+
 /// Iterator over rows of a table.
 ///
 /// This is an *in-flight* type and is **`!Send` + `!Sync`** (thread-affine).
@@ -4297,6 +4397,7 @@ impl Drop for TableResult<'_> {
 pub struct RowIter<'t> {
     rows: Option<NonNull<ffi::velr_rows>>,
     buf: Vec<ffi::velr_cell>,
+    cad_flags: Vec<u8>,
     _table: PhantomData<&'t mut ()>,
     _nosend: PhantomData<Rc<()>>, // !Send + !Sync
 }
@@ -4323,90 +4424,142 @@ impl<'t> RowIter<'t> {
     where
         F: for<'row> FnOnce(&[CellRef<'row>]) -> Result<()>,
     {
-        let a = velr_api()?;
-
-        let Some(rows) = self.rows else {
+        let Some(written) = self.fetch_next(false)? else {
             return Ok(false);
         };
+        let cells = self.buf[..written]
+            .iter()
+            .map(decode_result_cell)
+            .collect::<Result<Vec<_>>>()?;
+        on_row(&cells)?;
+        Ok(true)
+    }
 
-        let mut written: usize = 0;
-        let mut err: *mut c_char = std::ptr::null_mut();
-
-        let rc = unsafe {
-            (a.velr_rows_next)(
-                rows.as_ptr(),
-                self.buf.as_mut_ptr(),
-                self.buf.len(),
-                &mut written,
-                &mut err,
-            )
+    /// Advance the cursor and read CAD geometry and transforms as native Rust values.
+    ///
+    /// Returns `Ok(true)` when a row was sent to `on_row` and `Ok(false)` at the end
+    /// of the cursor. Ordinary cells borrow their data for the callback. The method
+    /// preserves CAD values returned as separate columns. JSON maps and node
+    /// snapshots use their standard JSON representation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the runtime lacks CAD support, the query or decoding fails,
+    /// or the callback returns an error. An unsupported runtime leaves the cursor
+    /// positioned for a call to [`Self::next`]. See [`Velr::supports_cad_values`].
+    pub fn next_with_cad<F>(&mut self, on_row: F) -> Result<bool>
+    where
+        F: for<'row> FnOnce(&[CadCell<'row>]) -> Result<()>,
+    {
+        let Some(written) = self.fetch_next(true)? else {
+            return Ok(false);
         };
+        let cells = self.buf[..written]
+            .iter()
+            .zip(&self.cad_flags)
+            .map(|(cell, is_cad)| {
+                if *is_cad == 0 {
+                    return decode_result_cell(cell).map(CadCell::Ordinary);
+                }
+                let bytes = result_cell_bytes(cell, "CAD property")?;
+                match decode_property_value(StorageValueRef::Blob(bytes)) {
+                    Ok(PropertyValue::CadGeometry(value)) => Ok(CadCell::Geometry(*value)),
+                    Ok(PropertyValue::AffineTransform3(value)) => Ok(CadCell::AffineTransform3(*value)),
+                    Ok(_) => Err(Error::new(
+                        ffi::velr_code::VELR_EERR as i32,
+                        "runtime marked a non-CAD property as CAD",
+                    )),
+                    Err(error) => Err(Error::with_source(
+                        ffi::velr_code::VELR_EERR as i32,
+                        format!("decode CAD result: {error}"),
+                        error,
+                    )),
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
+        on_row(&cells)?;
+        Ok(true)
+    }
 
+    fn fetch_next(&mut self, with_cad: bool) -> Result<Option<usize>> {
+        let a = velr_api()?;
+        let Some(rows) = self.rows else {
+            return Ok(None);
+        };
+        let mut written = 0;
+        let mut err = std::ptr::null_mut();
+        let rc = if with_cad {
+            let fetch_cad = a.velr_rows_next_with_cad.ok_or_else(|| {
+                Error::new(
+                    ffi::velr_code::VELR_ESTATE as i32,
+                    "Velr runtime does not support native CAD result values",
+                )
+            })?;
+            self.cad_flags.resize(self.buf.len(), 0);
+            unsafe {
+                fetch_cad(
+                    rows.as_ptr(),
+                    self.buf.as_mut_ptr(),
+                    self.buf.len(),
+                    self.cad_flags.as_mut_ptr(),
+                    &mut written,
+                    &mut err,
+                )
+            }
+        } else {
+            unsafe {
+                (a.velr_rows_next)(
+                    rows.as_ptr(),
+                    self.buf.as_mut_ptr(),
+                    self.buf.len(),
+                    &mut written,
+                    &mut err,
+                )
+            }
+        };
         if rc == 0 {
             free_unexpected_err(err);
             unsafe { (a.velr_rows_close)(rows.as_ptr()) };
             self.rows = None;
-            return Ok(false);
+            return Ok(None);
         }
         if rc < 0 {
             return Err(unsafe { take_runtime_error(rc, err) });
         }
-
         free_unexpected_err(err);
-
         if written > self.buf.len() {
             return Err(Error::new(
                 ffi::velr_code::VELR_EERR as i32,
-                format!(
-                    "velr_rows_next reported {} cells, buffer holds {}",
-                    written,
-                    self.buf.len()
-                ),
+                format!("runtime reported {written} cells, buffer holds {}", self.buf.len()),
             ));
         }
-
-        let mut scratch: Vec<CellRef<'_>> = Vec::with_capacity(written);
-        for c in self.buf.iter().take(written) {
-            let cell = match c.ty {
-                ffi::velr_cell_type::VELR_NULL => CellRef::Null,
-                ffi::velr_cell_type::VELR_BOOL => CellRef::Bool(c.i64_ != 0),
-                ffi::velr_cell_type::VELR_INT64 => CellRef::Integer(c.i64_),
-                ffi::velr_cell_type::VELR_DOUBLE => CellRef::Float(c.f64_),
-
-                ffi::velr_cell_type::VELR_TEXT => {
-                    let b: &[u8] = if c.len == 0 {
-                        &[]
-                    } else if c.ptr.is_null() {
-                        return Err(Error::new(
-                            ffi::velr_code::VELR_EERR as i32,
-                            "VELR_TEXT cell had null pointer with non-zero length",
-                        ));
-                    } else {
-                        unsafe { std::slice::from_raw_parts(c.ptr, c.len) }
-                    };
-                    CellRef::Text(b)
-                }
-
-                ffi::velr_cell_type::VELR_JSON => {
-                    let b: &[u8] = if c.len == 0 {
-                        &[]
-                    } else if c.ptr.is_null() {
-                        return Err(Error::new(
-                            ffi::velr_code::VELR_EERR as i32,
-                            "VELR_JSON cell had null pointer with non-zero length",
-                        ));
-                    } else {
-                        unsafe { std::slice::from_raw_parts(c.ptr, c.len) }
-                    };
-                    CellRef::Json(b)
-                }
-            };
-            scratch.push(cell);
-        }
-
-        on_row(&scratch)?;
-        Ok(true)
+        Ok(Some(written))
     }
+}
+
+fn decode_result_cell(cell: &ffi::velr_cell) -> Result<CellRef<'_>> {
+    Ok(match cell.ty {
+        ffi::velr_cell_type::VELR_NULL => CellRef::Null,
+        ffi::velr_cell_type::VELR_BOOL => CellRef::Bool(cell.i64_ != 0),
+        ffi::velr_cell_type::VELR_INT64 => CellRef::Integer(cell.i64_),
+        ffi::velr_cell_type::VELR_DOUBLE => CellRef::Float(cell.f64_),
+        ffi::velr_cell_type::VELR_TEXT => CellRef::Text(result_cell_bytes(cell, "VELR_TEXT")?),
+        ffi::velr_cell_type::VELR_JSON => CellRef::Json(result_cell_bytes(cell, "VELR_JSON")?),
+    })
+}
+
+fn result_cell_bytes<'a>(cell: &'a ffi::velr_cell, kind: &str) -> Result<&'a [u8]> {
+    if cell.len == 0 {
+        return Ok(&[]);
+    }
+    if cell.ptr.is_null() {
+        return Err(Error::new(
+            ffi::velr_code::VELR_EERR as i32,
+            format!("{kind} cell had null pointer with non-zero length"),
+        ));
+    }
+    // The FFI cursor owns this byte buffer until the next fetch or cursor close.
+    Ok(unsafe { std::slice::from_raw_parts(cell.ptr, cell.len) })
 }
 
 impl Drop for RowIter<'_> {

@@ -182,6 +182,219 @@ APOC functions are not supplied by Velr.
 Use numeric `id(entity)` when an entity identifier is needed; `elementId()` is
 not supported.
 
+## Constraints
+
+Constraints apply to nodes with a label or relationships of a type. Velr
+supports property constraints across all stored Velr property types, including
+spatial values, binary data, vectors, CAD geometry, and affine placements.
+Graph types can also require node labels and relationship endpoint labels.
+
+If you maintain your graph schema as a YAML or JSON ontology, you can review
+and apply its supported constraint rules with `velr-admin ontology` or the
+`velr-ontology` package for Rust and Python. See the
+[Velr Ontology guide](https://docs.rs/velr-ontology/latest/velr_ontology/guide/index.html).
+
+### Create, inspect, and drop property constraints
+
+| Rule | Effect |
+|---|---|
+| `IS NOT NULL` | Requires one property to have a value. |
+| `IS TYPED T`, `IS :: T`, or `:: T` | Requires a present property to have type `T`. An absent property is allowed. |
+| `IS UNIQUE` | Requires a distinct value or property tuple. An entity with any missing key component is excluded from the uniqueness check. |
+| `IS KEY` | Requires every key property to have a value and the complete tuple to be unique. |
+
+Use `(n:Label)` for a node or `()-[r:TYPE]->()` for a relationship. Each
+property in `REQUIRE` uses the variable from `FOR`. Uniqueness and keys accept
+one property or a parenthesized tuple of distinct properties. The optional
+`NODE`, `RELATIONSHIP`, or `REL` qualifier in `IS ... UNIQUE` or `IS ... KEY`
+must agree with the pattern.
+
+```cypher
+CREATE CONSTRAINT device_serial IF NOT EXISTS
+FOR (d:Device) REQUIRE d.serial IS KEY;
+
+CREATE CONSTRAINT device_shape
+FOR (d:Device) REQUIRE d.shape IS :: CAD_GEOMETRY;
+
+CREATE CONSTRAINT reading_source
+FOR ()-[r:READING]->() REQUIRE r.source IS NOT NULL;
+
+CREATE CONSTRAINT reading_position
+FOR ()-[r:READING]->() REQUIRE (r.source, r.sequence) IS RELATIONSHIP UNIQUE;
+
+MERGE (d:Device {serial: 'D-001'}) RETURN d.serial AS serial;
+```
+
+For an explicit `REQUIRE d.property IS TYPED ...` declaration, use a separate
+existence constraint to require the property. The short form `REQUIRE
+property :: TYPE NOT NULL` combines the type and existence rules for one
+property. For example, `CREATE CONSTRAINT device_name FOR (d:Device) REQUIRE
+name :: STRING NOT NULL` requires a string name.
+
+Give a constraint a stable name to manage it later. Velr generates a name when
+you omit it. You can bind the name as a string parameter in `CREATE CONSTRAINT`
+and `DROP CONSTRAINT`. `IF NOT EXISTS` skips an existing name or an equivalent
+rule. An incompatible rule with a new name on the same property schema still
+raises an error. For example, choose either `UNIQUE` or `KEY` for a given
+property tuple. Omit `OPTIONS` or supply `{}`. `UNIQUE` and `KEY` also accept
+`OPTIONS {indexConfig: {}}`. An `OPTIONS` parameter follows the same rules.
+
+```cypher
+SHOW CONSTRAINTS YIELD name, type, labelsOrTypes, properties, ownedIndex
+ORDER BY name;
+
+SHOW RELATIONSHIP PROPERTY EXISTENCE CONSTRAINTS YIELD name, properties;
+```
+
+`SHOW CONSTRAINTS` lists rule names, types, target labels or relationship
+types, properties, enforced labels, owned index names, and value types. Use
+`YIELD *` for all columns, including `classification`, `options`, and
+`createStatement`. `createStatement` is populated for independently creatable
+property rules. To narrow the list, use `UNIQUE`, `KEY`, `EXISTENCE`, or
+`PROPERTY TYPE` before `CONSTRAINTS`, optionally qualified by `NODE` or
+`RELATIONSHIP`. `PROPERTY EXISTENCE` selects property rules. `EXISTENCE`
+without `PROPERTY` includes graph-type label rules. `YIELD` supports
+column selection and aliases, `ORDER BY`, `SKIP`, `LIMIT`, and a following
+`WHERE` or `RETURN`.
+
+Use `DROP CONSTRAINT device_shape IF EXISTS` to remove a standalone rule by
+name. `UNIQUE` and `KEY` own an index that appears in `SHOW INDEXES`. Dropping
+the constraint removes that index. Choose a constraint name distinct from
+existing index names. An existing range index on the same label or relationship
+type and property list conflicts with a new uniqueness or key constraint.
+Remove graph element rules with graph-type commands. Existing graph data
+remains in place when you drop a rule.
+
+### Supported property types
+
+| Family | Constraint types |
+|---|---|
+| Scalars | `BOOLEAN`, `INTEGER`, `FLOAT`, `STRING`, `BYTES` |
+| Temporal | `DATE`, `LOCAL TIME`, `ZONED TIME`, `LOCAL DATETIME`, `ZONED DATETIME`, `DURATION` |
+| Spatial | `POINT`, `GEOMETRY`, `GEOGRAPHY` |
+| CAD | `CAD_GEOMETRY`, `AFFINE_TRANSFORM3` |
+| Lists | `LIST`, plus `LIST<T NOT NULL>` for `BOOLEAN`, `INTEGER`, `FLOAT`, or `STRING` elements |
+| Vectors | `VECTOR`, plus `VECTOR<COORDINATE_TYPE>(dimension)` |
+
+`INTEGER` and `FLOAT` are separate stored types. `BYTES` checks stored binary
+data. `POINT`, `GEOMETRY`, and `GEOGRAPHY` each check their own spatial type.
+`CAD_GEOMETRY` covers meshes, boundary representations, extrusions, curves,
+surfaces, and sectioned sweeps. Use `AFFINE_TRANSFORM3` for placements. See
+[CAD geometry and placement](#cad-geometry-and-placement) for constructors.
+Use `STRING` to constrain UUID text. Maps, graph entities, and paths are query
+values.
+
+Bare `LIST` accepts any list the property codec can store, including native
+lists with mixed, nested, or nullable members. A typed list such as
+`LIST<INTEGER NOT NULL>` requires every member to be a non-null integer. An
+empty list satisfies a typed-list rule. `ARRAY<INTEGER NOT NULL>` is an alias.
+Cypher list writes have their own
+[element rules](#lists-maps-and-subqueries). Store temporal, spatial, CAD,
+vector, and byte values in separate properties to preserve their native types.
+
+Bare `VECTOR` accepts every stored coordinate type and length. A qualified rule
+such as `VECTOR<FLOAT32>(3)` checks both the coordinate type and dimension.
+Coordinate types are `INTEGER8`, `INTEGER16`, `INTEGER32`, `INTEGER64`,
+`FLOAT32`, and `FLOAT64`. Qualified constraints accept dimensions from 1 to
+4096. Use bare `VECTOR` for a native vector outside that range.
+
+Use `INTEGER | STRING` or `ANY<INTEGER | STRING>` for a union. Each present
+value must satisfy at least one member. Union members must agree on
+nullability. The type rule checks the stored value without converting it.
+
+### Graph types
+
+Use graph types to declare node and relationship rules together. The
+identifying node label or relationship type appears before `=>`. Labels after
+the node arrow are required whenever the identifying label is present. A
+labeled relationship endpoint requires that label on that end. Use `()` for
+an unrestricted endpoint or `(:Label =>)` to reference a declared node type.
+
+Run this example on a fresh database. The `SET` command replaces the current
+graph type and its standalone constraints.
+
+```cypher
+ALTER CURRENT GRAPH TYPE SET {
+  (:Component => :Asset {code :: STRING IS KEY, geometry :: CAD_GEOMETRY}),
+  (:Component =>)-[:PLACED_AT => {placement :: AFFINE_TRANSFORM3 NOT NULL}]->(:Site)
+};
+
+SHOW CURRENT GRAPH TYPE YIELD specification;
+```
+
+Declare an inline property with `property :: TYPE` or `property TYPED TYPE`.
+Add `NOT NULL` to require it. Use `property :: ANY NOT NULL` to require a value
+of any stored property type. Add `IS UNIQUE` or `IS KEY` to an inline field for
+a single-property rule. A `REQUIRE` clause after a declared element can define
+single-property or composite uniqueness and keys, using its pattern variable.
+For example, `(c:Component => {code :: STRING}) REQUIRE (c.site, c.code) IS KEY`
+defines a composite key. You can include explicitly named `CONSTRAINT ... FOR
+... REQUIRE ...` declarations in `SET` and `ADD` blocks. Declare existence and
+type rules for identifying elements inline. Named `UNIQUE` and `KEY` rules can
+refer to declared elements and retain their own names.
+
+| Command | Effect |
+|---|---|
+| `ALTER CURRENT GRAPH TYPE SET { ... }` | Replaces the full set of rules, including standalone constraints. `SET {}` clears the set. |
+| `ALTER CURRENT GRAPH TYPE ADD { ... }` | Adds new element declarations or named constraints and preserves existing rules. Use `ALTER` to change an existing element declaration. |
+| `ALTER CURRENT GRAPH TYPE ALTER { ... }` | Replaces the property and label rules attached to each listed element. Include every attached rule you want to keep on that element. Use `ADD` or `CREATE CONSTRAINT` to add new keys or uniqueness rules. |
+| `ALTER CURRENT GRAPH TYPE DROP { ... }` | Removes the dependent rules of selected elements, or named independent constraints listed as `CONSTRAINT name`. Full element definitions in a `DROP` block must match their current rules. Independently named keys and uniqueness rules stay in force when you drop just the element. |
+| `SHOW CURRENT GRAPH TYPE` | Returns the current `specification`, including standalone constraints. Use it as the body of a later `SET` command. |
+
+```cypher
+ALTER CURRENT GRAPH TYPE ADD { (:Zone => {code :: STRING NOT NULL}) };
+ALTER CURRENT GRAPH TYPE ALTER { (:Zone => {code :: STRING NOT NULL, active :: BOOLEAN}) };
+ALTER CURRENT GRAPH TYPE DROP { (:Zone =>) };
+```
+
+A graph type can coexist with other labels and relationship types in the data.
+Keep identifying labels separate from implied labels. `IMPLIES` is an alias
+for `=>`. When using a reference such as `(:Component =>)`, the graph type
+must declare the element being referenced.
+
+### Validation and transactions
+
+Creating or changing a rule validates existing data. The schema operation
+commits only if all affected data satisfies the new rules. Once installed,
+constraints apply to query writes, including `CREATE`, `MERGE`, `SET`, and
+writes from `UNWIND` or a named binding. They also apply to native graph writes.
+After an offline import, create the constraints to validate the imported rows.
+
+Uniqueness checks run during writes. A later write in the same transaction can
+see a key claimed earlier in that transaction. Required properties, property
+types, and graph-type labels are checked by commit. For an autocommit write,
+this boundary is the end of the statement. A failed autocommit statement rolls
+back its writes, including earlier rows of the batch. A uniqueness failure in
+an explicit Cypher transaction rolls back that transaction. Repair pending
+existence, type, or label violations before committing. A commit with a
+remaining violation fails.
+
+Run schema changes and graph writes in separate transactions. Attempting to
+mix them in one explicit transaction rolls the transaction back. Constraint
+rules and their owned indexes survive closing and reopening the database.
+
+Index keys use the stored value and type. Numeric keys can identify the same
+value across integer and float representations. Committed `-0.0` and `+0.0`
+have separate scalar keys, and integer `0` shares the positive key. Opposite
+scalar zeros conflict when both claims are pending in the same transaction.
+Pending floating-point lists retain zero signs, so `[-0.0]` and `[0.0]` can
+claim separate keys. A pending integer list `[0]` and floating-point list
+`[-0.0]` collide in the same transaction. An index-backed `MERGE` prefers a
+compatible pending owner and uses the first assignment if several pending
+owners match. Uniqueness checks skip scalar `NaN`. Lists containing `NaN`
+can still claim a key. Spatial keys include the coordinate reference
+identifier, and vector keys retain the coordinate type.
+
+Recreate spatial `UNIQUE` and `KEY` constraints from earlier prerelease builds
+to include the coordinate reference identifier in their keys.
+
+For replicated databases, submit constraint schema changes as schema-only
+requests to the leader. Constraint replay requires compact schema version 12
+and compatible replicas. Every replica must support constraint schema changes
+before the leader can propose them. Graph-type `ALTER` and `DROP` require V2
+constraint replay support throughout the group. Replicas commit the constraint
+catalog and owned indexes together and maintain them as writes apply.
+
 ## Functions
 
 The tables below describe query-language functions, not driver methods.
@@ -317,6 +530,29 @@ available as query expressions and results.
 ```cypher
 WITH point({x: 0, y: 0}) AS origin, point({x: 3, y: 4}) AS endPoint
 RETURN point.distance(origin, endPoint) AS distance
+```
+
+### CAD geometry and placement
+
+| Function | Result |
+|---|---|
+| `cadGeometry(json)` | Native model-space CAD geometry from a version 1 JSON string. |
+| `affineTransform3(json)` | Native affine placement from a version 1 JSON string. |
+| `cadToJson(value)` | Version 1 JSON text from a native CAD geometry or placement. |
+
+Bind JSON strings as ordinary driver parameters. The constructors validate
+the envelope and its contents. All three functions propagate null.
+Returning a property through `cadToJson` gives the same text representation
+across drivers. For the required runtime and complete driver examples, see
+the `velr-types` driver guide.
+
+```cypher
+CREATE (:Part {
+  geometry: cadGeometry('{"version":1,"kind":"bounded_curve","value":{"kind":"polycurve","segments":[{"kind":"line","start":[0,0,0],"end":[2,0,0]}]}}'),
+  placement: affineTransform3('{"version":1,"kind":"affine_transform3","value":{"matrix":[[1,0,0,10],[0,1,0,0],[0,0,1,0]]}}')
+});
+MATCH (p:Part)
+RETURN cadToJson(p.geometry) AS geometry, cadToJson(p.placement) AS placement
 ```
 
 ### Numbers and aggregation

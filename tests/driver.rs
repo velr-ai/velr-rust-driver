@@ -172,6 +172,8 @@ fn property_ref_summary(value: PropertyValueRef<'_>) -> String {
         PropertyValueRef::Vector(value) => format!("vector:{value:?}"),
         PropertyValueRef::Point(value) => format!("point:{value:?}"),
         PropertyValueRef::Geometry(value) => format!("geometry:{value:?}"),
+        PropertyValueRef::CadGeometry(value) => format!("cad_geometry:{value:?}"),
+        PropertyValueRef::AffineTransform3(value) => format!("affine_transform3:{value:?}"),
         PropertyValueRef::Geography(value) => format!("geography:{value:?}"),
         PropertyValueRef::Bytes(value) => format!("bytes:{} bytes", value.len()),
     }
@@ -1142,14 +1144,234 @@ fn scoped_savepoint_rollback_semantics() -> velr::Result<()> {
     Ok(())
 }
 
+#[test]
+fn cad_json_parameters_survive_read_only_reopen() -> velr::Result<()> {
+    use velr::{AffineTransform3Value, CadCell, CadGeometryValue};
+
+    const SWEEP_JSON: &str = concat!(
+        r#"{"version":1,"kind":"sectioned_sweep","value":{"directrix":{"kind":"polycurve","segments":[{"kind":"line","start":[0.0,0.0,0.0],"end":[3.0,0.0,0.0]}]},"sections":["#,
+        r#"{"station":0.0,"offset_lateral":0.125,"offset_vertical":-0.5,"profile_x":[0.0,1.0,0.0],"profile_y":[0.0,0.0,1.0],"profile":{"outer":["#,
+        r#"{"kind":"line","start":[0.0,0.0],"end":[1.0,0.0]},"#,
+        r#"{"kind":"line","start":[1.0,0.0],"end":[0.0,1.0]},"#,
+        r#"{"kind":"line","start":[0.0,1.0],"end":[0.0,0.0]}],"holes":[]}},"#,
+        r#"{"station":2.5,"offset_lateral":0.25,"offset_vertical":0.0,"profile_x":[0.0,1.0,0.0],"profile_y":[0.0,0.0,1.0],"profile":{"outer":["#,
+        r#"{"kind":"line","start":[0.0,0.0],"end":[2.0,0.0]},"#,
+        r#"{"kind":"line","start":[2.0,0.0],"end":[0.0,2.0]},"#,
+        r#"{"kind":"line","start":[0.0,2.0],"end":[0.0,0.0]}],"holes":[]}}]}}"#,
+    );
+    const MATRIX_JSON: &str = concat!(
+        r#"{"version":1,"kind":"affine_transform3","value":{"matrix":"#,
+        r#"[[-1.0,0.25,0.0,12.5],[0.0,2.0,0.0,-3.0],[0.0,0.0,0.5,4.0]]}}"#,
+    );
+
+    let sweep = CadGeometryValue::from_json_str(SWEEP_JSON).expect("valid sectioned sweep JSON");
+    let transform =
+        AffineTransform3Value::from_json_str(MATRIX_JSON).expect("valid affine transform JSON");
+    let file = TempDbPath::new("cad-json-parameters");
+    let path = file.path.to_str().expect("UTF-8 test database path");
+    let db = Velr::open(Some(path))?;
+    if !db.supports_cad_parameters() || !db.supports_extended_cad_values() {
+        eprintln!("skipping CAD JSON storage test: runtime lacks revision 2 CAD parameters");
+        return Ok(());
+    }
+
+    db.run_with_params(
+        "CREATE (n:CadJsonProbe {geometry: $geometry})
+         SET n.placement = $placement, n.geometry_text = $text",
+        QueryParams::new()
+            .with_cad_geometry("geometry", &sweep)?
+            .with_affine_transform3("placement", &transform)?
+            .with("text", SWEEP_JSON)?,
+    )?;
+    drop(db);
+
+    let reopened = Velr::open_readonly(path)?;
+    let query = "MATCH (n:CadJsonProbe)
+                 WHERE n.geometry = $geometry
+                 RETURN n.geometry, n.placement, n.geometry_text";
+    let bindings = QueryParams::new().with_cad_geometry("geometry", &sweep)?;
+    let mut typed = reopened.exec_one_with_params(query, bindings.clone())?;
+    let mut rows = typed.rows()?;
+    assert!(rows.next_with_cad(|row| {
+        let [
+            CadCell::Geometry(stored_sweep),
+            CadCell::AffineTransform3(stored_transform),
+            CadCell::Ordinary(CellRef::Text(stored_text)),
+        ] = row
+        else {
+            panic!("expected persisted geometry, transform and ordinary text, got {row:?}");
+        };
+        assert_eq!(stored_sweep, &sweep);
+        assert_eq!(stored_transform, &transform);
+        assert_eq!(*stored_text, SWEEP_JSON.as_bytes());
+        Ok(())
+    })?);
+    assert!(!rows.next_with_cad(|_| panic!("expected one matching CAD node"))?);
+    drop(rows);
+    drop(typed);
+
+    let mut ordinary = reopened.exec_one_with_params(query, bindings)?;
+    let mut rows = ordinary.rows()?;
+    assert!(rows.next(|row| {
+        let [CellRef::Json(sweep_json), CellRef::Json(matrix_json), CellRef::Text(text)] = row
+        else {
+            panic!("expected two CAD JSON results and ordinary text, got {row:?}");
+        };
+        assert_eq!(*sweep_json, SWEEP_JSON.as_bytes());
+        assert_eq!(*matrix_json, MATRIX_JSON.as_bytes());
+        assert_eq!(*text, SWEEP_JSON.as_bytes());
+        Ok(())
+    })?);
+    assert!(!rows.next(|_| panic!("expected one matching CAD node"))?);
+    Ok(())
+}
+
 #[cfg(feature = "arrow-ipc")]
 mod arrow {
     use super::*;
     use arrow2::{
-        array::{Array, BooleanArray, ListArray, PrimitiveArray, Utf8Array},
+        array::{Array, BinaryArray, BooleanArray, ListArray, PrimitiveArray, Utf8Array},
         datatypes::DataType,
         offset::OffsetsBuffer,
     };
+
+    #[test]
+    fn arrow_bound_cad_values_survive_reopen_with_typed_and_json_results() -> velr::Result<()> {
+        use velr::{AffineTransform3Value, CadCell, CadGeometryValue};
+        use velr_types::{IndexedMesh, MeshFaces};
+
+        let file = TempDbPath::new("cad-arrow-roundtrip");
+        let path = file.path.to_str().expect("UTF-8 test database path");
+        let db = Velr::open(Some(path))?;
+        if !db.supports_cad_values() {
+            eprintln!("skipping native CAD runtime test: this runtime predates native CAD types");
+            return Ok(());
+        }
+        let mesh = CadGeometryValue::IndexedMesh(
+            IndexedMesh::new(
+                vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                MeshFaces::Triangles(vec![[0, 1, 2]]),
+            )
+            .unwrap(),
+        );
+        let transform = AffineTransform3Value::new([
+            [1.0, 0.0, 0.0, 10.0],
+            [0.0, 1.0, 0.0, 20.0],
+            [0.0, 0.0, 1.0, 30.0],
+        ])
+        .unwrap();
+        let mesh_bytes = mesh.encode_blob().unwrap();
+        let transform_bytes = transform.encode_blob().unwrap();
+        db.bind_arrow(
+            "_cad",
+            vec!["mesh".into(), "placement".into()],
+            vec![
+                BinaryArray::<i64>::from([Some(mesh_bytes.as_slice())]).boxed(),
+                BinaryArray::<i64>::from([Some(transform_bytes.as_slice())]).boxed(),
+            ],
+        )?;
+        db.run(
+            "UNWIND BIND('_cad') AS row
+             CREATE (n:CadProbe {name: 'triangle'})
+             SET n.mesh = row.mesh, n.placement = row.placement",
+        )?;
+        let malformed = &mesh_bytes[..2];
+        db.bind_arrow(
+            "_invalid_cad",
+            vec!["mesh".into()],
+            vec![BinaryArray::<i64>::from([Some(malformed)]).boxed()],
+        )?;
+        db.run("UNWIND BIND('_invalid_cad') AS row CREATE (:CadProbe {mesh: row.mesh})")
+            .expect_err("reject invalid binary CAD without storing it");
+        drop(db);
+
+        let reopened = Velr::open(Some(path))?;
+        let query = "MATCH (n:CadProbe) RETURN n.name, n.mesh, n.placement";
+        let mut table = reopened.exec_one(query)?;
+        let mut rows = table.rows()?;
+        assert!(rows.next_with_cad(|row| {
+            assert!(matches!(row[0], CadCell::Ordinary(CellRef::Text(b"triangle"))));
+            assert!(matches!(&row[1], CadCell::Geometry(actual) if actual == &mesh));
+            assert!(matches!(&row[2], CadCell::AffineTransform3(actual) if actual == &transform));
+            Ok(())
+        })?);
+        assert!(!rows.next_with_cad(|_| panic!("a malformed shape was written"))?);
+        drop(rows);
+        drop(table);
+
+        let mut table = reopened.exec_one(query)?;
+        assert!(table.rows()?.next(|row| {
+            assert!(matches!(row[0], CellRef::Text(b"triangle")));
+            let CellRef::Json(json) = row[1] else { panic!("CAD geometry JSON expected"); };
+            assert_eq!(json, mesh.to_json_string().unwrap().as_bytes());
+            let CellRef::Json(json) = row[2] else { panic!("CAD transform JSON expected"); };
+            assert_eq!(json, transform.to_json_string().unwrap().as_bytes());
+            Ok(())
+        })?);
+        Ok(())
+    }
+
+    #[test]
+    fn bound_cad_parameters_stay_native_in_cypher() -> velr::Result<()> {
+        use velr::{AffineTransform3Value, CadCell, CadGeometryValue};
+        use velr_types::{IndexedMesh, MeshFaces};
+
+        let db = Velr::open(None)?;
+        let mesh = CadGeometryValue::IndexedMesh(
+            IndexedMesh::new(
+                vec![[0.0, 0.0, 0.0], [1.01, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                MeshFaces::Triangles(vec![[0, 1, 2]]),
+            )
+            .unwrap(),
+        );
+        let transform = AffineTransform3Value::new([
+            [1.0, 0.0, 0.0, 10.1],
+            [0.0, 1.0, 0.0, 20.0],
+            [0.0, 0.0, 1.0, 30.0],
+        ])
+        .unwrap();
+        let params = QueryParams::new()
+            .with("shape", "literal")?
+            .with_cad_geometry("shape", &mesh)?
+            .with_affine_transform3("placement", &transform)?
+            .with("name", "triangle")?;
+        assert_eq!(params.len(), 3);
+        assert!(params.get("shape").is_none());
+        if !db.supports_cad_parameters() {
+            let error = db.exec_one_with_params("RETURN $shape", params.clone()).err().unwrap();
+            assert!(error.message.contains("native CAD query parameters"));
+            return Ok(());
+        }
+        let mut table = db.exec_one_with_params(
+            "CREATE (n:CadParamProbe {mesh: $shape, name: $name})
+             SET n.placement = $placement
+             RETURN n.mesh, n.placement, n.name",
+            params.clone(),
+        )?;
+        assert!(table.rows()?.next_with_cad(|row| {
+            assert!(matches!(&row[0], CadCell::Geometry(actual) if actual == &mesh));
+            assert!(matches!(&row[1], CadCell::AffineTransform3(actual) if actual == &transform));
+            assert!(matches!(row[2], CadCell::Ordinary(CellRef::Text(b"triangle"))));
+            Ok(())
+        })?);
+        drop(table);
+        for query in [
+            "MATCH (n:CadParamProbe) WHERE n.mesh = $shape RETURN n.placement AS placement",
+            "MATCH (n:CadParamProbe {mesh: $shape}) RETURN n.placement AS placement",
+            "OPTIONAL MATCH (n:CadParamProbe {mesh: $shape}) RETURN n.placement AS placement",
+        ] {
+            let mut table = db.exec_one_with_params(query, params.clone())?;
+            assert!(table.rows()?.next_with_cad(|row| {
+                assert!(matches!(&row[0], CadCell::AffineTransform3(actual) if actual == &transform));
+                Ok(())
+            })?);
+        }
+
+        let ordinary = params.with("shape", "replacement")?;
+        assert_eq!(ordinary.len(), 3);
+        assert_eq!(ordinary.get("shape"), Some(&QueryValue::String("replacement".into())));
+        Ok(())
+    }
 
     #[test]
     fn arrow_bind_non_tx_roundtrip() -> velr::Result<()> {

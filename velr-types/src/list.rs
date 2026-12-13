@@ -79,6 +79,30 @@ impl ListValue {
         }
     }
 
+    /// Encodes a non-null list of binary64 values as a canonical `Float64List` blob.
+    /// Rejects non-finite values and lengths beyond the list format's limit.
+    pub fn encode_dense_float64(
+        values: impl ExactSizeIterator<Item = f64>,
+    ) -> Result<Vec<u8>, EncodeError> {
+        let count = values.len();
+        let capacity = count
+            .checked_mul(8)
+            .and_then(|bytes| bytes.checked_add(9))
+            .ok_or(EncodeError::InvalidList("list payload length overflow"))?;
+        let mut out = vec![tag::FLOAT64_LIST];
+        encode_list_header(&mut out, count, 0)?;
+        out.reserve_exact(capacity - out.len());
+        for value in values {
+            if !value.is_finite() {
+                return Err(EncodeError::NonCanonicalValue(
+                    "non-finite float in Float64 list",
+                ));
+            }
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        Ok(out)
+    }
+
     /// Decodes a Velr value blob. Returns an error for malformed input or a value of a different
     /// type.
     pub fn decode_blob(blob: &[u8]) -> Result<Self, DecodeError> {
@@ -96,6 +120,34 @@ impl ListValue {
                 actual,
             }),
         }
+    }
+
+    /// Checks for a present NaN in a packed float list without allocating its elements.
+    /// Blobs of other types return false.
+    pub fn float64_blob_has_nan(blob: &[u8]) -> Result<bool, DecodeError> {
+        Self::float64_blob_any(blob, f64::is_nan)
+    }
+
+    /// Checks for a present NaN or infinity in a packed float list.
+    /// Blobs of other types return false.
+    pub fn float64_blob_has_nonfinite(blob: &[u8]) -> Result<bool, DecodeError> {
+        Self::float64_blob_any(blob, |value| !value.is_finite())
+    }
+
+    fn float64_blob_any(blob: &[u8], matches: impl Fn(f64) -> bool) -> Result<bool, DecodeError> {
+        if blob.first() != Some(&tag::FLOAT64_LIST) {
+            return Ok(false);
+        }
+        let (_, nulls, validity, values, remainder) = decode_list_buffers(blob, 8)?;
+        if !remainder.is_empty() {
+            return Err(DecodeError::NonCanonical(
+                "trailing bytes after Float64List",
+            ));
+        }
+        Ok(values.chunks_exact(8).enumerate().any(|(index, bytes)| {
+            let value = f64::from_le_bytes(bytes.try_into().expect("eight-byte float"));
+            is_valid(validity, index, nulls) && matches(value)
+        }))
     }
 }
 
@@ -300,14 +352,47 @@ fn encode_float64_list(values: &[Option<f64>]) -> Result<Vec<u8>, EncodeError> {
     }
     for value in values {
         let value = value.unwrap_or_default();
-        if !value.is_finite() {
-            return Err(EncodeError::NonCanonicalValue(
-                "non-finite float in Float64 list",
-            ));
-        }
+        let value = if value.is_nan() {
+            f64::NAN
+        } else {
+            value
+        };
         out.extend_from_slice(&value.to_le_bytes());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_float_lists_preserve_nan_and_signed_zero() {
+        let input = ListValue::Float64(vec![
+            Some(f64::from_bits(0x7ff8_0000_0000_0001)),
+            Some(-0.0),
+            Some(f64::INFINITY),
+            None,
+        ]);
+        let blob = input.encode_blob().unwrap();
+        assert!(ListValue::float64_blob_has_nan(&blob).unwrap());
+        let ListValue::Float64(values) = ListValue::decode_blob(&blob).unwrap() else {
+            panic!("expected a packed float list");
+        };
+        assert_eq!(values[0].unwrap().to_bits(), f64::NAN.to_bits());
+        assert_eq!(values[1].unwrap().to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(values[2], Some(f64::INFINITY));
+        assert_eq!(values[3], None);
+        let integer_list = ListValue::Int64(vec![Some(1)]).encode_blob().unwrap();
+        assert!(!ListValue::float64_blob_has_nan(&integer_list).unwrap());
+        assert!(!ListValue::float64_blob_has_nonfinite(&integer_list).unwrap());
+
+        let infinities = ListValue::Float64(vec![Some(f64::INFINITY), Some(f64::NEG_INFINITY)]);
+        let blob = infinities.encode_blob().unwrap();
+        assert!(ListValue::float64_blob_has_nonfinite(&blob).unwrap());
+        assert!(!ListValue::float64_blob_has_nan(&blob).unwrap());
+        assert_eq!(ListValue::decode_blob(&blob).unwrap(), infinities);
+    }
 }
 
 fn decode_bool_list(blob: &[u8]) -> Result<ListValue, DecodeError> {

@@ -1,6 +1,6 @@
 [package]
 name = "velr-runtime-linux-x86_64"
-version = "0.2.69"
+version = "0.2.70"
 edition = "2021"
 
 description = "Velr native runtime for Linux x86_64"
@@ -10,6 +10,9 @@ repository = "https://github.com/velr-ai/velr-rust-driver"
 documentation = "https://docs.rs/velr"
 
 include = ["src/**", "prebuilt/**", "build.rs", "Cargo.toml", "LICENSE.runtime"]
+
+[dependencies]
+velr_parser = { package = "velr-parser-linux-x86_64", version = "=0.2.70", path = "parser" }
 
 [build-dependencies]
 zstd = { version = "0.13", default-features = false }

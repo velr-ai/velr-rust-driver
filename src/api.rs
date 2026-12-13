@@ -130,6 +130,14 @@ pub struct Api {
         velr_strview,
         *mut *mut c_char,
     ) -> velr_code,
+    pub velr_query_params_set_cad: Option<
+        unsafe extern "C" fn(
+            *mut velr_query_params,
+            velr_strview,
+            velr_strview,
+            *mut *mut c_char,
+        ) -> velr_code,
+    >,
     pub velr_query_params_set_json: unsafe extern "C" fn(
         *mut velr_query_params,
         velr_strview,
@@ -482,6 +490,17 @@ pub struct Api {
         *mut usize,
         *mut *mut c_char,
     ) -> c_int,
+    pub velr_cad_geometry_revision: Option<unsafe extern "C" fn() -> u32>,
+    pub velr_rows_next_with_cad: Option<
+        unsafe extern "C" fn(
+            *mut velr_rows,
+            *mut velr_cell,
+            usize,
+            *mut u8,
+            *mut usize,
+            *mut *mut c_char,
+        ) -> c_int,
+    >,
     pub velr_rows_next_batch: unsafe extern "C" fn(
         *mut velr_rows,
         *mut velr_cell,
@@ -783,6 +802,10 @@ impl Api {
                 lib,
                 concat!(stringify!(velr_query_params_set_temporal), "\0").as_bytes(),
             )?,
+            velr_query_params_set_cad: get_optional(
+                lib,
+                concat!(stringify!(velr_query_params_set_cad), "\0").as_bytes(),
+            ),
             velr_query_params_set_json: get(
                 lib,
                 concat!(stringify!(velr_query_params_set_json), "\0").as_bytes(),
@@ -1015,6 +1038,14 @@ impl Api {
                 lib,
                 concat!(stringify!(velr_rows_next), "\0").as_bytes(),
             )?,
+            velr_cad_geometry_revision: get_optional(
+                lib,
+                concat!(stringify!(velr_cad_geometry_revision), "\0").as_bytes(),
+            ),
+            velr_rows_next_with_cad: get_optional(
+                lib,
+                concat!(stringify!(velr_rows_next_with_cad), "\0").as_bytes(),
+            ),
             velr_rows_next_batch: get(
                 lib,
                 concat!(stringify!(velr_rows_next_batch), "\0").as_bytes(),

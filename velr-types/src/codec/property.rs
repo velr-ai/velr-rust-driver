@@ -1,3 +1,4 @@
+use crate::cad::{AffineTransform3Value, CadGeometryValue};
 use crate::error::{DecodeError, EncodeError};
 use crate::list::ListValue;
 use crate::property::{PropertyValue, PropertyValueRef};
@@ -32,6 +33,8 @@ pub fn encode_property_value(value: &PropertyValue) -> Result<StorageValue, Enco
         PropertyValue::Point(v) => Ok(StorageValue::Blob(v.encode_blob()?)),
         PropertyValue::Geometry(v) => Ok(StorageValue::Blob(v.encode_blob()?)),
         PropertyValue::Geography(v) => Ok(StorageValue::Blob(v.encode_blob()?)),
+        PropertyValue::CadGeometry(v) => Ok(StorageValue::Blob(v.encode_blob()?)),
+        PropertyValue::AffineTransform3(v) => Ok(StorageValue::Blob(v.encode_blob()?)),
         PropertyValue::List(v) => Ok(StorageValue::Blob(v.encode_blob()?)),
         PropertyValue::Vector(v) => Ok(StorageValue::Blob(v.encode_blob()?)),
         PropertyValue::Bytes(v) => {
@@ -129,6 +132,8 @@ fn decode_property_blob(blob: &[u8]) -> Result<PropertyValue, DecodeError> {
         tag::POINT => Ok(PropertyValue::Point(PointValue::decode_blob(blob)?)),
         tag::GEOMETRY => Ok(PropertyValue::Geometry(GeometryValue::decode_blob(blob)?)),
         tag::GEOGRAPHY => Ok(PropertyValue::Geography(GeographyValue::decode_blob(blob)?)),
+        tag::CAD_GEOMETRY => Ok(CadGeometryValue::decode_blob(blob)?.into()),
+        tag::AFFINE_TRANSFORM3 => Ok(AffineTransform3Value::decode_blob(blob)?.into()),
         tag::LIST_JSON
         | tag::STRING_LIST_JSON
         | tag::BOOL_LIST

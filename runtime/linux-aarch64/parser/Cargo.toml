@@ -1,0 +1,15 @@
+[package]
+name = "velr-parser-linux-aarch64"
+version = "0.2.70"
+edition = "2021"
+
+description = "Velr native parser and Rust standard library for Linux aarch64"
+license-file = "LICENSE.runtime"
+homepage = "https://velr.ai"
+repository = "https://github.com/velr-ai/velr-rust-driver"
+documentation = "https://docs.rs/velr"
+
+include = ["src/**", "prebuilt/**", "build.rs", "Cargo.toml", "LICENSE.runtime", "RUST-STDLIB-NOTICES", "RUST-STDLIB-NOTICES/**"]
+
+[build-dependencies]
+zstd = { version = "0.13", default-features = false }

@@ -7,6 +7,11 @@ pub fn bytes_and_name() -> (&'static [u8], &'static str) {
     (BYTES, FILENAME)
 }
 
+/// Shared libraries required by the bundled runtime.
+pub fn dependencies() -> &'static [(&'static str, &'static [u8])] {
+    velr_parser::libraries()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

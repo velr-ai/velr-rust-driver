@@ -1,6 +1,6 @@
 use std::{
     env, fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{self, Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -121,6 +121,39 @@ fn temp_cache_dir(name: &str) -> PathBuf {
     ))
 }
 
+fn runtime_staging_paths(cache_dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let dir = cache_dir.join("velr/runtime");
+    let (main_bytes, main_name) = selected_runtime::bytes_and_name();
+    let dependencies = selected_runtime::dependencies();
+    if let Some((first_name, _)) = dependencies.first() {
+        let mut bundle_hasher = blake3::Hasher::new();
+        bundle_hasher.update(b"Velr runtime bundle\0");
+        for (name, bytes) in dependencies
+            .iter()
+            .copied()
+            .chain([(main_name, main_bytes)])
+        {
+            bundle_hasher.update(name.as_bytes());
+            bundle_hasher.update(b"\0");
+            bundle_hasher.update(blake3::hash(bytes).to_hex().as_bytes());
+        }
+        let hash = bundle_hasher.finalize().to_hex();
+        let bundle = dir.join(hash.as_str());
+        return (
+            dir.join(format!("{hash}.lock")),
+            bundle.join(format!("{first_name}.materializing.tmp")),
+            bundle.join(main_name),
+        );
+    }
+
+    let main_file = format!("{}-{main_name}", blake3::hash(main_bytes).to_hex());
+    (
+        dir.join(format!("{main_file}.lock")),
+        dir.join(format!("{main_file}.materializing.tmp")),
+        dir.join(main_file),
+    )
+}
+
 #[test]
 fn parallel_cold_cache_child() -> velr::Result<()> {
     if env::var_os(CHILD_ENV).is_none() {
@@ -130,12 +163,10 @@ fn parallel_cold_cache_child() -> velr::Result<()> {
     if let Some(ready) = env::var_os(LOCK_READY_ENV) {
         // Simulate a process exiting during a protected cold-cache write. The
         // parent kills this process, so no Rust destructor releases the lock.
-        let (bytes, filename) = selected_runtime::bytes_and_name();
-        let hash = blake3::hash(bytes).to_hex();
-        let dir =
-            PathBuf::from(env::var_os("VELR_CACHE_DIR").expect("child cache")).join("velr/runtime");
-        fs::create_dir_all(&dir).expect("create child cache");
-        let lock_path = dir.join(format!("{hash}-{filename}.lock"));
+        let cache_dir = PathBuf::from(env::var_os("VELR_CACHE_DIR").expect("child cache"));
+        let (lock_path, temporary, _) = runtime_staging_paths(&cache_dir);
+        fs::create_dir_all(temporary.parent().expect("cache directory"))
+            .expect("create child cache");
         let lock_file = fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -145,11 +176,7 @@ fn parallel_cold_cache_child() -> velr::Result<()> {
             .expect("open child cache lock");
         let mut lock = fd_lock::RwLock::new(lock_file);
         let _writer = lock.write().expect("hold child cache lock");
-        fs::write(
-            dir.join(format!("{hash}-{filename}.materializing.tmp")),
-            b"partial",
-        )
-        .expect("write interrupted runtime");
+        fs::write(temporary, b"partial").expect("write interrupted runtime");
         fs::write(ready, b"ready").expect("signal held lock");
         loop {
             std::thread::park();
@@ -208,6 +235,14 @@ fn parallel_cold_cache_runtime_startup_succeeds() {
     }
 
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+
+    let (_, _, main) = runtime_staging_paths(&cache_dir);
+    let (bytes, _) = selected_runtime::bytes_and_name();
+    assert_eq!(fs::read(&main).expect("read cached runtime"), bytes);
+    for (name, bytes) in selected_runtime::dependencies() {
+        let library = main.parent().expect("cache directory").join(name);
+        assert_eq!(fs::read(library).expect("read cached dependency"), *bytes);
+    }
 }
 
 #[test]
@@ -267,13 +302,11 @@ fn cold_cache_recovers_after_writer_process_is_killed() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let temporary_files = fs::read_dir(cache_dir.join("velr/runtime"))
-        .expect("read recovered cache")
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.path().extension().map_or(false, |ext| ext == "tmp"))
-        .count();
-    assert_eq!(
-        temporary_files, 0,
+    let (lock, temporary, main) = runtime_staging_paths(&cache_dir);
+    assert!(lock.is_file(), "runtime lock inode was removed");
+    assert!(
+        !temporary.exists(),
         "interrupted runtime copy was not removed"
     );
+    assert!(main.is_file(), "runtime was not published after recovery");
 }

@@ -2,7 +2,7 @@
 //!
 //! This module is responsible for:
 //! - Selecting the correct *bundled* Velr runtime dynamic library for the current target.
-//! - Materializing that library to a stable on-disk cache location (to support dynamic loading).
+//! - Materializing the library and its dependencies to a stable on-disk cache location.
 //! - Dynamically loading the library and resolving ABI symbols into an [`Api`] handle.
 //! - Exposing a process-wide singleton [`Runtime`] via [`runtime()`].
 //!
@@ -15,10 +15,10 @@
 //!
 //! ## Caching behavior
 //!
-//! The bundled runtime bytes are written to a cache path whose filename includes a content hash.
-//! This is important on platforms like Windows where loaded DLLs cannot be overwritten.
-//! The cache must be writable and support file locks. Concurrent first connections share one
-//! cached runtime copy.
+//! Bundled runtimes with dependencies are written together in a content-addressed cache
+//! directory. The libraries keep their original names so native loaders can resolve their
+//! imports. The cache must be writable and support file locks. Concurrent first connections
+//! share one cached runtime copy.
 //!
 //! ## Initialization semantics
 //!
@@ -127,8 +127,13 @@ impl Runtime {
             return unsafe { Self::load_from_path(path) };
         }
 
-        let (bytes, filename) = bundled_runtime_bytes_and_name();
-        let path = materialize(bytes, filename)?;
+        let (bytes, filename) = selected_runtime::bytes_and_name();
+        let dependencies = selected_runtime::dependencies();
+        let path = if dependencies.is_empty() {
+            materialize(bytes, filename)?
+        } else {
+            materialize_bundle_in_cache_dir((filename, bytes), dependencies, &runtime_cache_dir()?)?
+        };
         unsafe { Self::load_from_path(path) }
     }
 
@@ -150,7 +155,39 @@ impl Runtime {
     /// - The library cannot be loaded.
     /// - The Velr ABI symbols cannot be resolved into an [`Api`].
     unsafe fn load_from_path(path: PathBuf) -> Result<Self> {
-        let lib = Library::new(&path).map_err(|e| {
+        #[cfg(not(target_os = "windows"))]
+        let lib = Library::new(&path);
+        #[cfg(target_os = "windows")]
+        let lib = {
+            use libloading::os::windows::{
+                Library as WindowsLibrary, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+            };
+
+            if path.components().count() == 1 && !path.is_file() {
+                // Preserve name-only VELR_RUNTIME_PATH overrides resolved by Windows.
+                Library::new(&path)
+            } else {
+                // Resolve companion DLLs next to this DLL without modifying the process DLL
+                // search path. DLL_LOAD_DIR requires an absolute path.
+                let absolute = std::path::absolute(&path).map_err(|e| {
+                    Error::with_source(
+                        -1,
+                        format!(
+                            "Failed to resolve Velr runtime path '{}': {e}",
+                            path.display()
+                        ),
+                        e,
+                    )
+                })?;
+                WindowsLibrary::load_with_flags(
+                    absolute,
+                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+                )
+                .map(Library::from)
+            }
+        };
+        let lib = lib.map_err(|e| {
             Error::with_source(
                 -1,
                 format!("Failed to load Velr runtime '{}': {e}", path.display()),
@@ -177,18 +214,6 @@ impl Runtime {
     }
 }
 
-/// Select the correct embedded runtime for this target.
-///
-/// This function is compile-time gated via `#[cfg(...)]` to ensure that only supported targets
-/// are built. For unsupported targets, compilation fails with a clear error message.
-///
-/// The returned tuple is:
-/// - The embedded runtime bytes.
-/// - The filename to use when materializing the runtime to disk.
-fn bundled_runtime_bytes_and_name() -> (&'static [u8], &'static str) {
-    selected_runtime::bytes_and_name()
-}
-
 /// Write runtime bytes to a stable cache path and return the path.
 /// Uses a content hash in the filename (important on Windows: loaded DLLs can’t be overwritten).
 pub(crate) fn materialize(bytes: &[u8], filename: &str) -> Result<PathBuf> {
@@ -197,16 +222,7 @@ pub(crate) fn materialize(bytes: &[u8], filename: &str) -> Result<PathBuf> {
 
 fn materialize_in_cache_dir(bytes: &[u8], filename: &str, cache_dir: &Path) -> Result<PathBuf> {
     let dir = cache_dir.join("velr").join("runtime");
-    fs::create_dir_all(&dir).map_err(|e| {
-        Error::with_source(
-            -1,
-            format!(
-                "Failed to create runtime cache dir '{}': {e}",
-                dir.display()
-            ),
-            e,
-        )
-    })?;
+    create_runtime_cache_dir(&dir)?;
 
     let hash = blake3_hex(bytes);
 
@@ -215,26 +231,8 @@ fn materialize_in_cache_dir(bytes: &[u8], filename: &str, cache_dir: &Path) -> R
         return Ok(out);
     }
 
-    // Keep this inode in place: removing a lock file while another process is
-    // waiting on it would allow a new opener to acquire a different lock.
     let lock_path = dir.join(format!("{hash}-{filename}.lock"));
-    let lock_file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|e| {
-            Error::with_source(
-                -1,
-                format!(
-                    "Failed to open runtime cache lock '{}': {e}",
-                    lock_path.display()
-                ),
-                e,
-            )
-        })?;
-    let mut lock = fd_lock::RwLock::new(lock_file);
+    let mut lock = open_runtime_cache_lock(&lock_path)?;
     let _writer = lock.write().map_err(|e| {
         Error::with_source(
             -1,
@@ -246,19 +244,124 @@ fn materialize_in_cache_dir(bytes: &[u8], filename: &str, cache_dir: &Path) -> R
         )
     })?;
 
-    // Another process may have populated the cache while we waited. Only one
-    // process writes a full runtime; simultaneous cold starts reuse its result.
-    if cached_runtime_is_valid(&out, bytes.len() as u64, &hash)? {
+    let tmp = dir.join(format!("{hash}-{filename}.materializing.tmp"));
+    write_cached_file(bytes, &hash, &out, &tmp)?;
+    Ok(out)
+}
+
+fn materialize_bundle_in_cache_dir(
+    runtime: (&str, &[u8]),
+    dependencies: &[(&str, &[u8])],
+    cache_dir: &Path,
+) -> Result<PathBuf> {
+    if dependencies
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case(runtime.0))
+    {
+        return Err(Error {
+            diagnostic: None,
+            cause: None,
+            code: -1,
+            message: format!(
+                "A runtime dependency uses the main library name '{}'",
+                runtime.0
+            ),
+        });
+    }
+    let dir = cache_dir.join("velr").join("runtime");
+    let mut bundle_hasher = Hasher::new();
+    bundle_hasher.update(b"Velr runtime bundle\0");
+    let libraries = dependencies
+        .iter()
+        .copied()
+        .chain(std::iter::once(runtime))
+        .map(|(name, bytes)| {
+            let hash = blake3_hex(bytes);
+            bundle_hasher.update(name.as_bytes());
+            bundle_hasher.update(b"\0");
+            bundle_hasher.update(hash.as_bytes());
+            (name, bytes, hash)
+        })
+        .collect::<Vec<_>>();
+    let bundle_hash = bundle_hasher.finalize().to_hex();
+    let bundle = dir.join(bundle_hash.as_str());
+    create_runtime_cache_dir(&bundle)?;
+    let out = bundle.join(runtime.0);
+
+    // Validate all installed libraries on a warm cache, including both companions.
+    let mut complete = true;
+    for (name, bytes, hash) in &libraries {
+        complete &= cached_runtime_is_valid(&bundle.join(name), bytes.len() as u64, hash)?;
+    }
+    if complete {
         return Ok(out);
     }
-    remove_invalid_cached_runtime(&out, bytes.len() as u64, &hash)?;
+
+    let lock_path = dir.join(format!("{bundle_hash}.lock"));
+    let mut lock = open_runtime_cache_lock(&lock_path)?;
+    let _writer = lock.write().map_err(|e| {
+        Error::with_source(
+            -1,
+            format!("Failed to lock runtime cache '{}': {e}", dir.display()),
+            e,
+        )
+    })?;
+
+    // Publish dependencies in order and the runtime last. One lock protects the entire pair,
+    // and a process may only load the library once all its imports have been materialized.
+    for (name, bytes, hash) in libraries {
+        let path = bundle.join(name);
+        let tmp = bundle.join(format!("{name}.materializing.tmp"));
+        write_cached_file(bytes, &hash, &path, &tmp)?;
+    }
+    Ok(out)
+}
+
+fn create_runtime_cache_dir(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir).map_err(|e| {
+        Error::with_source(
+            -1,
+            format!(
+                "Failed to create runtime cache dir '{}': {e}",
+                dir.display()
+            ),
+            e,
+        )
+    })
+}
+
+fn open_runtime_cache_lock(path: &Path) -> Result<fd_lock::RwLock<fs::File>> {
+    // Keep this inode in place so every process locks the same file, including waiters.
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map(fd_lock::RwLock::new)
+        .map_err(|e| {
+            Error::with_source(
+                -1,
+                format!(
+                    "Failed to open runtime cache lock '{}': {e}",
+                    path.display()
+                ),
+                e,
+            )
+        })
+}
+
+fn write_cached_file(bytes: &[u8], hash: &str, out: &Path, tmp: &Path) -> Result<()> {
+    // Recheck after acquiring the lock because another process may have published this file.
+    if cached_runtime_is_valid(out, bytes.len() as u64, hash)? {
+        return Ok(());
+    }
+    remove_invalid_cached_runtime(out, bytes.len() as u64, hash)?;
 
     // The stable temporary name is private to writers holding this hash's OS
     // lock. A process that exits mid-write releases its lock automatically; the
     // next writer can remove that interrupted copy before starting another one.
-    // Legacy writers used a different (unique) naming scheme and are untouched.
-    let tmp = dir.join(format!("{hash}-{filename}.materializing.tmp"));
-    match fs::remove_file(&tmp) {
+    match fs::remove_file(tmp) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => {
@@ -272,12 +375,12 @@ fn materialize_in_cache_dir(bytes: &[u8], filename: &str, cache_dir: &Path) -> R
             ));
         }
     }
-    let _temporary = MaterializeTempFile(&tmp);
+    let _temporary = MaterializeTempFile(tmp);
     {
         let mut f = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&tmp)
+            .open(tmp)
             .map_err(|e| {
                 Error::with_source(-1, format!("Failed to create '{}': {e}", tmp.display()), e)
             })?;
@@ -289,14 +392,14 @@ fn materialize_in_cache_dir(bytes: &[u8], filename: &str, cache_dir: &Path) -> R
         })?;
     }
 
-    if cached_runtime_is_valid(&out, bytes.len() as u64, &hash)? {
-        return Ok(out);
+    if cached_runtime_is_valid(out, bytes.len() as u64, hash)? {
+        return Ok(());
     }
 
-    match fs::rename(&tmp, &out) {
+    match fs::rename(tmp, out) {
         Ok(()) => {
-            if cached_runtime_is_valid(&out, bytes.len() as u64, &hash)? {
-                Ok(out)
+            if cached_runtime_is_valid(out, bytes.len() as u64, hash)? {
+                Ok(())
             } else {
                 Err(Error {
                     diagnostic: None,
@@ -310,8 +413,8 @@ fn materialize_in_cache_dir(bytes: &[u8], filename: &str, cache_dir: &Path) -> R
             }
         }
         Err(rename_error) => {
-            if cached_runtime_is_valid(&out, bytes.len() as u64, &hash)? {
-                Ok(out)
+            if cached_runtime_is_valid(out, bytes.len() as u64, hash)? {
+                Ok(())
             } else {
                 Err(Error::with_source(
                     -1,
@@ -500,6 +603,52 @@ mod tests {
         let repaired = materialize_in_cache_dir(bytes, filename, &cache_dir).expect("repair");
         assert_eq!(repaired, path);
         assert_eq!(fs::read(&repaired).expect("read repaired runtime"), bytes);
+
+        let _ = fs::remove_dir_all(cache_dir);
+    }
+
+    #[test]
+    fn materialize_bundle_repairs_a_dependency_and_keeps_other_bundles() {
+        let cache_dir = temp_cache_dir("bundle-repair");
+        let primary = ("velrc.test", &b"runtime bytes"[..]);
+        let libraries = [
+            ("std.test", &b"standard library"[..]),
+            ("parser.test", &b"parser bytes"[..]),
+        ];
+
+        let path = materialize_bundle_in_cache_dir(primary, &libraries, &cache_dir)
+            .expect("materialize bundle");
+        let dir = path.parent().expect("bundle directory");
+        let parser = dir.join("parser.test");
+        fs::write(&parser, b"other bytes!").expect("corrupt cached parser with the same length");
+
+        assert_eq!(
+            materialize_bundle_in_cache_dir(primary, &libraries, &cache_dir)
+                .expect("repair bundle"),
+            path,
+        );
+        assert_eq!(fs::read(&path).expect("read main library"), primary.1);
+        assert_eq!(
+            fs::read(dir.join("std.test")).expect("read standard library"),
+            libraries[0].1,
+        );
+        assert_eq!(
+            fs::read(&parser).expect("read repaired parser"),
+            libraries[1].1
+        );
+
+        let updated = [libraries[0], ("parser.test", &b"different parser"[..])];
+        let other_path = materialize_bundle_in_cache_dir(primary, &updated, &cache_dir)
+            .expect("materialize a different bundle");
+        assert_ne!(other_path.parent(), path.parent());
+        assert_eq!(
+            fs::read(&parser).expect("read original parser"),
+            libraries[1].1
+        );
+        assert_eq!(
+            fs::read(other_path.with_file_name("parser.test")).expect("read new parser"),
+            updated[1].1,
+        );
 
         let _ = fs::remove_dir_all(cache_dir);
     }

@@ -5,6 +5,7 @@ pub enum TagKind {
     UtilityJson,
     Temporal,
     Spatial,
+    Cad,
     List,
     Vector,
     Reserved,
@@ -26,6 +27,8 @@ pub const DURATION: u8 = 0x15;
 pub const POINT: u8 = 0x20;
 pub const GEOMETRY: u8 = 0x21;
 pub const GEOGRAPHY: u8 = 0x22;
+pub const CAD_GEOMETRY: u8 = 0x23;
+pub const AFFINE_TRANSFORM3: u8 = 0x24;
 
 pub const LIST_JSON: u8 = 0x30;
 pub const STRING_LIST_JSON: u8 = 0x31;
@@ -64,10 +67,11 @@ pub fn classify_tag(tag: u8) -> TagKind {
             TagKind::Temporal
         }
         POINT | GEOMETRY | GEOGRAPHY => TagKind::Spatial,
+        CAD_GEOMETRY | AFFINE_TRANSFORM3 => TagKind::Cad,
         LIST_JSON | STRING_LIST_JSON | MAP_JSON | NODE_JSON | RELATIONSHIP_JSON | PATH_JSON
         | BOOL_LIST | INT64_LIST | FLOAT64_LIST => TagKind::List,
         VECTOR => TagKind::Vector,
-        0x23..=0x2f | 0x41..=0x7f => TagKind::Reserved,
+        0x25..=0x2f | 0x41..=0x7f => TagKind::Reserved,
         0x80..=0xff => TagKind::Extension,
         _ => TagKind::Reserved,
     }

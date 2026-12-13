@@ -19,25 +19,39 @@ export VELR_CACHE_DIR="${VELR_CACHE_DIR:-$CARGO_TARGET_DIR/cache}"
 
 stage="$(mktemp -d)"
 trap 'rm -rf -- "$stage"' EXIT
-cp -R runtime/{linux-x86_64,linux-aarch64,macos-aarch64,macos-x86_64,windows-x86_64} "$stage/"
-linux_x86_64_runtime="$stage/linux-x86_64"
-linux_aarch64_runtime="$stage/linux-aarch64"
-macos_aarch64_runtime="$stage/macos-aarch64"
-macos_x86_64_runtime="$stage/macos-x86_64"
-windows_x86_64_runtime="$stage/windows-x86_64"
-bash scripts/pack_runtime.sh "$linux_x86_64_runtime/prebuilt" libvelrc.so
-bash scripts/pack_runtime.sh "$linux_aarch64_runtime/prebuilt" libvelrc.so
-bash scripts/pack_runtime.sh "$macos_aarch64_runtime/prebuilt" libvelrc.dylib
-bash scripts/pack_runtime.sh "$macos_x86_64_runtime/prebuilt" libvelrc.dylib
-bash scripts/pack_runtime.sh "$windows_x86_64_runtime/prebuilt" velrc.dll
+platforms=(linux-x86_64 linux-aarch64 macos-aarch64 macos-x86_64 windows-x86_64)
+manifests=()
+cat > "$stage/Cargo.toml" <<'EOF'
+[workspace]
+resolver = "2"
+members = ["linux-*", "linux-*/parser", "macos-*", "macos-*/parser", "windows-*", "windows-*/parser"]
+EOF
+for platform in "${platforms[@]}"; do
+  cp -R "runtime/$platform" "$stage/"
+  runtime="$stage/$platform"
+  case "$platform" in
+    linux-*) name=libvelrc.so ;;
+    macos-*) name=libvelrc.dylib ;;
+    windows-*) name=velrc.dll ;;
+  esac
+  bash scripts/pack_runtime.sh "$runtime/prebuilt" "$name"
 
-manifests=(
-  "$linux_x86_64_runtime/Cargo.toml"
-  "$linux_aarch64_runtime/Cargo.toml"
-  "$macos_aarch64_runtime/Cargo.toml"
-  "$macos_x86_64_runtime/Cargo.toml"
-  "$windows_x86_64_runtime/Cargo.toml"
-)
+  companion_directory="$runtime/parser/prebuilt"
+  if [[ -f "$companion_directory/runtime-dependencies.txt" ]]; then
+    dependencies=()
+    while IFS= read -r dependency || [[ -n "$dependency" ]]; do
+      dependencies+=("${dependency%$'\r'}")
+    done < "$companion_directory/runtime-dependencies.txt"
+    if [[ -z "${dependencies[0]:-}" || -z "${dependencies[1]:-}" || -n "${dependencies[2]+present}" || "${dependencies[0]}" == "${dependencies[1]}" ]]; then
+      echo "ERROR: expected two distinct native runtime dependencies for $platform" >&2
+      exit 1
+    fi
+    for dependency in "${dependencies[@]}"; do
+      bash scripts/pack_runtime.sh "$companion_directory" "$dependency"
+    done
+  fi
+  manifests+=("$runtime/parser/Cargo.toml" "$runtime/Cargo.toml")
+done
 
 crate_name() {
   awk -F '"' '/^name[[:space:]]*=/ { print $2; exit }' "$1"
@@ -70,12 +84,13 @@ if [[ "$runtime_only" == false && -d velr-types ]]; then
 fi
 
 echo "Packaging Velr runtime crates..."
+# Assemble the parser crates alongside the runtimes so Cargo can resolve the
+# exact matching parser version before that version has been published.
+cargo package --manifest-path "$stage/Cargo.toml" --workspace --allow-dirty
 for manifest in "${manifests[@]}"; do
   name="$(crate_name "$manifest")"
   version="$(crate_version "$manifest")"
   crate_file="$CARGO_TARGET_DIR/package/$name-$version.crate"
-
-  cargo package --manifest-path "$manifest" --allow-dirty
 
   if [[ ! -f "$crate_file" ]]; then
     echo "ERROR: expected package file missing: $crate_file" >&2
@@ -125,9 +140,7 @@ if [[ "$runtime_only" == false && -d velr-types ]]; then
 fi
 
 echo "Testing runtime crates..."
-for manifest in "${manifests[@]}"; do
-  cargo test --manifest-path "$manifest"
-done
+cargo test --manifest-path "$stage/Cargo.toml" --workspace
 
 if [[ "$runtime_only" == true ]]; then
   exit 0

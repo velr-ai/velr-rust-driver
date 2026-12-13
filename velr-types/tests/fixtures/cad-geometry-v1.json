@@ -1,0 +1,334 @@
+[
+  {
+    "version": 1,
+    "kind": "indexed_mesh",
+    "value": {
+      "positions": [[0.0, 0.0, -0.0], [1.0, 0.0, 0.0], [0.0, 0.43466662183008076, 0.0]],
+      "faces": {"kind": "triangles", "faces": [[0, 1, 2]]}
+    }
+  },
+  {
+    "version": 1,
+    "kind": "indexed_mesh",
+    "value": {
+      "positions": [
+        [0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 4.0, 0.0], [0.0, 4.0, 0.0],
+        [1.0, 1.0, 0.0], [1.0, 2.0, 0.0], [2.0, 2.0, 0.0], [2.0, 1.0, 0.0]
+      ],
+      "faces": {"kind": "polygons", "faces": [{"outer": [0, 1, 2, 3], "holes": [[4, 5, 6, 7]]}]}
+    }
+  },
+  {
+    "version": 1,
+    "kind": "brep",
+    "value": {
+      "vertices": [{"point": [2.0, 0.0, 0.0], "tolerance": 1e-9}],
+      "edges": [
+        {
+          "start": 0, "end": 0,
+          "curve": {
+            "kind": "circle", "radius": 2.0,
+            "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0]}
+          },
+          "domain": [0.0, 6.283185307179586]
+        }
+      ],
+      "coedges": [
+        {
+          "edge": 0, "reversed": false,
+          "trim": {"kind": "circular_arc", "center": [0.0, 0.0], "radius": 2.0, "start_angle": 0.0, "end_angle": 6.283185307179586}
+        }
+      ],
+      "loops": [{"kind": "outer", "coedges": [0]}],
+      "faces": [
+        {
+          "surface": {
+            "kind": "plane",
+            "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0]}
+          },
+          "u_domain": [-2.0, 2.0], "v_domain": [-2.0, 2.0], "same_sense": true, "loops": [0]
+        }
+      ],
+      "shells": [{"faces": [0]}],
+      "root": {"kind": "sheet", "shells": [0]}
+    }
+  },
+  {
+    "version": 1,
+    "kind": "brep",
+    "value": {
+      "vertices": [
+        {"point": [0.0, 0.0, 0.0], "tolerance": 1e-9},
+        {"point": [1.0, 0.0, 0.0], "tolerance": 1e-9},
+        {"point": [0.0, 1.0, 0.0], "tolerance": 1e-9},
+        {"point": [0.0, 0.0, 1.0], "tolerance": 1e-9}
+      ],
+      "edges": [
+        {"start": 0, "end": 1, "curve": {"kind": "line"}, "domain": [0.0, 1.0]},
+        {"start": 0, "end": 2, "curve": {"kind": "line"}, "domain": [0.0, 1.0]},
+        {"start": 0, "end": 3, "curve": {"kind": "line"}, "domain": [0.0, 1.0]},
+        {"start": 1, "end": 2, "curve": {"kind": "line"}, "domain": [0.0, 1.4142135623730951]},
+        {"start": 1, "end": 3, "curve": {"kind": "line"}, "domain": [0.0, 1.4142135623730951]},
+        {"start": 2, "end": 3, "curve": {"kind": "line"}, "domain": [0.0, 1.4142135623730951]}
+      ],
+      "coedges": [
+        {"edge": 1, "reversed": false, "trim": {"kind": "line", "start": [0.0, 0.0], "end": [1.0, 0.0]}},
+        {"edge": 3, "reversed": true, "trim": {"kind": "line", "start": [1.0, 0.0], "end": [0.0, 1.0]}},
+        {"edge": 0, "reversed": true, "trim": {"kind": "line", "start": [0.0, 1.0], "end": [0.0, 0.0]}},
+
+        {"edge": 0, "reversed": false, "trim": {"kind": "line", "start": [0.0, 0.0], "end": [1.0, 0.0]}},
+        {"edge": 4, "reversed": false, "trim": {"kind": "line", "start": [1.0, 0.0], "end": [0.0, 1.0]}},
+        {"edge": 2, "reversed": true, "trim": {"kind": "line", "start": [0.0, 1.0], "end": [0.0, 0.0]}},
+
+        {"edge": 2, "reversed": false, "trim": {"kind": "line", "start": [0.0, 0.0], "end": [1.0, 0.0]}},
+        {"edge": 5, "reversed": true, "trim": {"kind": "line", "start": [1.0, 0.0], "end": [0.0, 1.0]}},
+        {"edge": 1, "reversed": true, "trim": {"kind": "line", "start": [0.0, 1.0], "end": [0.0, 0.0]}},
+
+        {"edge": 3, "reversed": false, "trim": {"kind": "line", "start": [0.0, 0.0], "end": [1.4142135623730951, 0.0]}},
+        {"edge": 5, "reversed": false, "trim": {"kind": "line", "start": [1.4142135623730951, 0.0], "end": [0.7071067811865476, 1.224744871391589]}},
+        {"edge": 4, "reversed": true, "trim": {"kind": "line", "start": [0.7071067811865476, 1.224744871391589], "end": [0.0, 0.0]}}
+      ],
+      "loops": [
+        {"kind": "outer", "coedges": [0, 1, 2]},
+        {"kind": "outer", "coedges": [3, 4, 5]},
+        {"kind": "outer", "coedges": [6, 7, 8]},
+        {"kind": "outer", "coedges": [9, 10, 11]}
+      ],
+      "faces": [
+        {
+          "surface": {"kind": "plane", "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [0.0, 1.0, 0.0], "y_axis": [1.0, 0.0, 0.0]}},
+          "u_domain": [0.0, 1.0], "v_domain": [0.0, 1.0], "same_sense": true, "loops": [0]
+        },
+        {
+          "surface": {"kind": "plane", "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 0.0, 1.0]}},
+          "u_domain": [0.0, 1.0], "v_domain": [0.0, 1.0], "same_sense": true, "loops": [1]
+        },
+        {
+          "surface": {"kind": "plane", "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [0.0, 0.0, 1.0], "y_axis": [0.0, 1.0, 0.0]}},
+          "u_domain": [0.0, 1.0], "v_domain": [0.0, 1.0], "same_sense": true, "loops": [2]
+        },
+        {
+          "surface": {
+            "kind": "plane",
+            "frame": {
+              "origin": [1.0, 0.0, 0.0],
+              "x_axis": [-0.7071067811865476, 0.7071067811865476, 0.0],
+              "y_axis": [-0.4082482904638631, -0.4082482904638631, 0.8164965809277261]
+            }
+          },
+          "u_domain": [0.0, 1.4142135623730951], "v_domain": [0.0, 1.224744871391589], "same_sense": true, "loops": [3]
+        }
+      ],
+      "shells": [{"faces": [0, 1, 2, 3]}],
+      "root": {"kind": "solid", "outer_shell": 0, "void_shells": []}
+    }
+  },
+  {
+    "version": 1,
+    "kind": "profile_extrusion",
+    "value": {
+      "frame": {"origin": [10.0, 0.0, 3.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0]},
+      "profile": {
+        "outer": [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]],
+        "holes": [[[1.0, 1.0], [1.0, 2.0], [2.0, 2.0], [2.0, 1.0]]]
+      },
+      "vector": [0.25, 0.0, 2.0]
+    }
+  },
+  {
+    "version": 1,
+    "kind": "bounded_curve",
+    "value": {
+      "kind": "polycurve",
+      "segments": [
+        {"kind": "line", "start": [0.0, 0.0, 0.0], "end": [1.0, 0.0, 0.0]},
+        {"kind": "circular_arc", "start": [1.0, 0.0, 0.0], "mid": [2.0, 1.0, 0.0], "end": [1.0, 2.0, 0.0]}
+      ]
+    }
+  },
+  {
+    "version": 1,
+    "kind": "bounded_curve",
+    "value": {
+      "kind": "circular_arc",
+      "frame": {"origin": [1.0, 2.0, 3.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 0.0, 1.0]},
+      "radius": 5.0, "start_angle": 0.25, "sweep_angle": -1.5
+    }
+  },
+  {
+    "version": 1,
+    "kind": "bounded_curve",
+    "value": {
+      "kind": "elliptical_arc",
+      "frame": {"origin": [0.0, 0.0, 1.0], "x_axis": [0.0, 1.0, 0.0], "y_axis": [0.0, 0.0, 1.0]},
+      "semi_axis_x": 3.0, "semi_axis_y": 1.0, "start_angle": -0.25, "sweep_angle": 1.5707963267948966
+    }
+  },
+  {
+    "version": 1,
+    "kind": "bounded_curve",
+    "value": {
+      "kind": "nurbs", "degree": 2,
+      "control_points": [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+      "weights": [1.0, 0.7071067811865476, 1.0],
+      "knots": [0.0, 1.0], "multiplicities": [3, 3], "domain": [0.1, 0.8]
+    }
+  },
+  {
+    "version": 1,
+    "kind": "bounded_curve",
+    "value": {
+      "kind": "gradient",
+      "horizontal_segments": [
+        {"start_station": 0.0, "length": 5.0, "start_point": [0.0, 0.0], "direction": [1.0, 0.0],
+         "kind": {"kind": "line"}},
+        {"start_station": 5.0, "length": 5.0, "start_point": [5.0, 0.0], "direction": [1.0, 0.0],
+         "kind": {"kind": "circular", "radius": 20.0, "turn_sign": 1.0}},
+        {"start_station": 10.0, "length": 5.0, "start_point": [9.948079185090458, 0.6217515657871042],
+         "direction": [0.9689124217106447, 0.24740395925452294],
+         "kind": {"kind": "clothoid", "start_curvature": 0.05, "end_curvature": 0.0}}
+      ],
+      "vertical_segments": [
+        {"start_station": 0.0, "length": 5.0, "start_point": [0.0, 10.0], "direction": [1.0, 0.0],
+         "kind": {"kind": "grade_line", "grade": 0.0}},
+        {"start_station": 5.0, "length": 5.0, "start_point": [5.0, 10.0], "direction": [1.0, 0.0],
+         "kind": {"kind": "vertical_circular", "radius": 20.0, "turn_sign": 1.0}},
+        {"start_station": 10.0, "length": 5.0, "start_point": [10.0, 10.635083268962916],
+         "direction": [0.9682458365518543, 0.25],
+         "kind": {"kind": "parabolic", "start_grade": 0.2581988897471611, "grade_rate": 0.01}}
+      ]
+    }
+  },
+  {
+    "version": 1,
+    "kind": "surface",
+    "value": {
+      "surface": {"kind": "plane", "frame": {"origin": [1.0, 2.0, 3.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0]}},
+      "u_domain": [-1.0, 4.0], "v_domain": [2.0, 7.0], "same_sense": true
+    }
+  },
+  {
+    "version": 1,
+    "kind": "surface",
+    "value": {
+      "surface": {"kind": "cylinder", "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0]}, "radius": 2.0},
+      "u_domain": [0.0, 1.5707963267948966], "v_domain": [-1.0, 4.0], "same_sense": false
+    }
+  },
+  {
+    "version": 1,
+    "kind": "surface",
+    "value": {
+      "surface": {
+        "kind": "cone", "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0]},
+        "reference_radius": 2.0, "slope": 0.5
+      },
+      "u_domain": [0.0, 1.0], "v_domain": [0.0, 4.0], "same_sense": true
+    }
+  },
+  {
+    "version": 1,
+    "kind": "surface",
+    "value": {
+      "surface": {"kind": "sphere", "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0]}, "radius": 2.0},
+      "u_domain": [0.0, 2.0], "v_domain": [-0.5, 0.5], "same_sense": true
+    }
+  },
+  {
+    "version": 1,
+    "kind": "surface",
+    "value": {
+      "surface": {
+        "kind": "torus", "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0]},
+        "major_radius": 4.0, "minor_radius": 1.0
+      },
+      "u_domain": [0.0, 2.0], "v_domain": [1.0, 3.0], "same_sense": false
+    }
+  },
+  {
+    "version": 1,
+    "kind": "surface",
+    "value": {
+      "surface": {
+        "kind": "nurbs", "u_degree": 1, "v_degree": 2, "u_count": 2, "v_count": 3,
+        "control_points": [
+          [0.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 4.0, 1.0],
+          [2.0, 0.0, 0.0], [2.0, 2.0, 1.0], [2.0, 4.0, 2.0]
+        ],
+        "weights": [1.0, 0.75, 1.0, 1.0, 1.5, 1.0],
+        "u_knots": [0.0, 2.0], "u_multiplicities": [2, 2],
+        "v_knots": [1.0, 4.0], "v_multiplicities": [3, 3]
+      },
+      "u_domain": [0.3, 1.8], "v_domain": [1.5, 3.8], "same_sense": false
+    }
+  },
+  {
+    "version": 1,
+    "kind": "sectioned_sweep",
+    "value": {
+      "directrix": {"kind": "polycurve", "segments": [{"kind": "line", "start": [0.0, 0.0, 0.0], "end": [5.0, 0.0, 0.0]}]},
+      "sections": [
+        {
+          "station": 0.0, "offset_lateral": 0.0, "offset_vertical": 0.0,
+          "profile_x": [0.0, 1.0, 0.0], "profile_y": [0.0, 0.0, 1.0],
+          "profile": {
+            "outer": [
+              {"kind": "circular_arc", "start": [1.0, 0.0], "mid": [0.0, 1.0], "end": [-1.0, 0.0]},
+              {"kind": "circular_arc", "start": [-1.0, 0.0], "mid": [0.0, -1.0], "end": [1.0, 0.0]}
+            ],
+            "holes": [[
+              {"kind": "line", "start": [0.0, 0.2], "end": [0.2, -0.2]},
+              {"kind": "line", "start": [0.2, -0.2], "end": [-0.2, -0.2]},
+              {"kind": "line", "start": [-0.2, -0.2], "end": [0.0, 0.2]}
+            ]]
+          }
+        },
+        {
+          "station": 4.0, "offset_lateral": 0.25, "offset_vertical": -0.125,
+          "profile_x": [0.0, 1.0, 0.0], "profile_y": [0.0, 0.0, 1.0],
+          "profile": {
+            "outer": [
+              {"kind": "circular_arc", "start": [2.0, 0.0], "mid": [0.0, 2.0], "end": [-2.0, 0.0]},
+              {"kind": "circular_arc", "start": [-2.0, 0.0], "mid": [0.0, -2.0], "end": [2.0, 0.0]}
+            ],
+            "holes": [[
+              {"kind": "line", "start": [0.0, 0.2], "end": [0.2, -0.2]},
+              {"kind": "line", "start": [0.2, -0.2], "end": [-0.2, -0.2]},
+              {"kind": "line", "start": [-0.2, -0.2], "end": [0.0, 0.2]}
+            ]]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "version": 1,
+    "kind": "brep",
+    "value": {
+      "vertices": [
+        {"point": [1.0, 0.0, 0.0], "tolerance": 1e-9},
+        {"point": [0.0, 0.0, 1.0], "tolerance": 1e-9}
+      ],
+      "edges": [
+        {"start": 0, "end": 0, "domain": [0.0, 4.0], "curve": {
+          "kind": "nurbs", "degree": 2,
+          "control_points": [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [-1.0, -1.0, 0.0], [0.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 0.0, 0.0]],
+          "weights": [1.0, 0.7071067811865476, 1.0, 0.7071067811865476, 1.0, 0.7071067811865476, 1.0, 0.7071067811865476, 1.0],
+          "knots": [0.0, 1.0, 2.0, 3.0, 4.0], "multiplicities": [3, 2, 2, 2, 3]
+        }},
+        {"start": 1, "end": 1, "domain": [0.0, 6.283185307179586], "curve": {"kind": "degenerate"}}
+      ],
+      "coedges": [
+        {"edge": 0, "reversed": false, "trim": {"kind": "line", "start": [0.0, 0.0], "end": [6.283185307179586, 0.0]}},
+        {"edge": 1, "reversed": false, "trim": {"kind": "line", "start": [6.283185307179586, 1.5707963267948966], "end": [0.0, 1.5707963267948966]}}
+      ],
+      "loops": [{"kind": "outer", "coedges": [0]}, {"kind": "inner", "coedges": [1]}],
+      "faces": [{
+        "surface": {"kind": "sphere", "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0]}, "radius": 1.0},
+        "u_domain": [0.0, 6.283185307179586], "v_domain": [0.0, 1.5707963267948966], "same_sense": true, "loops": [0, 1]
+      }],
+      "shells": [{"faces": [0]}],
+      "root": {"kind": "sheet", "shells": [0]}
+    }
+  }
+]

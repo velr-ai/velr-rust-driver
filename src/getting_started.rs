@@ -272,6 +272,32 @@
 //!
 //! ## Features and integrations
 //!
+//! ### Constraints
+//!
+//! Use `db.run` to declare constraints before a data transaction. This example
+//! requires every `Device` to have a unique serial number and checks the type of
+//! its model whenever present.
+//!
+//! ```cypher
+//! CREATE CONSTRAINT device_serial IF NOT EXISTS
+//! FOR (d:Device) REQUIRE d.serial IS KEY;
+//! CREATE CONSTRAINT device_model IF NOT EXISTS
+//! FOR (d:Device) REQUIRE d.model IS :: STRING;
+//! MERGE (d:Device {serial: 'D-001'}) SET d.model = 'Surveyor';
+//! SHOW CONSTRAINTS YIELD name, type ORDER BY name;
+//! ```
+//!
+//! Use `db.exec_one` to read `SHOW CONSTRAINTS` results. Nodes and relationships
+//! support existence, type, uniqueness, and key constraints. Type rules cover
+//! all stored `velr-types` property kinds, including CAD geometry, affine
+//! transforms, spatial values, bytes, temporal values, lists, and vectors. Graph
+//! types can also require node labels and relationship endpoint labels.
+//! [Constraint guide](crate::guide#constraints)
+//!
+//! Use the `velr-ontology` crate with your `Velr` connection to preview and install
+//! constraints from a YAML or JSON model. See the
+//! [Velr Ontology guide](https://docs.rs/velr-ontology/latest/velr_ontology/guide/index.html#rust).
+//!
 //! ### Quantified path patterns
 //!
 //! Use `{2}` after a parenthesized pattern to match exactly two repetitions.
@@ -549,4 +575,4 @@
 //!
 //! The Rust binding source is MIT licensed. Bundled runtime binaries may be used
 //! and redistributed unmodified under their separate runtime license. See
-//! [LICENSE](https://docs.rs/crate/velr/0.2.69/source/LICENSE) and [LICENSE.runtime](https://docs.rs/crate/velr/0.2.69/source/LICENSE.runtime).
+//! [LICENSE](https://docs.rs/crate/velr/0.2.70/source/LICENSE) and [LICENSE.runtime](https://docs.rs/crate/velr/0.2.70/source/LICENSE.runtime).

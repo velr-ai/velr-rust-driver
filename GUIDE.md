@@ -1,7 +1,7 @@
 # Rust driver guide
 
-Detailed usage examples complement the [API reference](https://docs.rs/velr/0.2.69/velr/),
-the [getting-started guide](https://docs.rs/velr/0.2.69/velr/getting_started/index.html), and the [query language reference](https://docs.rs/velr/0.2.69/velr/query_language/index.html).
+Detailed usage examples complement the [API reference](https://docs.rs/velr/0.2.70/velr/),
+the [getting-started guide](https://docs.rs/velr/0.2.70/velr/getting_started/index.html), and the [query language reference](https://docs.rs/velr/0.2.70/velr/query_language/index.html).
 
 ## Graph Data Science
 
@@ -202,8 +202,8 @@ fn main() -> velr::Result<()> {
 ```
 
 Check errors from execution and from any subsequent fetch. See the API
-reference for [`QueryOptions`](https://docs.rs/velr/0.2.69/velr/struct.QueryOptions.html)
-and [`CancellationToken`](https://docs.rs/velr/0.2.69/velr/struct.CancellationToken.html).
+reference for [`QueryOptions`](https://docs.rs/velr/0.2.70/velr/struct.QueryOptions.html)
+and [`CancellationToken`](https://docs.rs/velr/0.2.70/velr/struct.CancellationToken.html).
 
 ## Results, lifetimes, and threads
 
@@ -438,6 +438,127 @@ persist them. Drop or finalize scoped savepoints before finalizing the transacti
 
 Dropping an active transaction without `commit()` will roll it back automatically.
 
+## Constraints
+
+Run constraint declarations through the same query API as data writes. Choose
+a writable connection using the current database schema. Creating a rule
+validates existing data in its scope. If validation fails, correct the data
+and retry the declaration. Rules persist in file-backed databases after reopen.
+
+For schema rules defined in a YAML or JSON ontology, the `velr-ontology` crate
+can validate the model, compare its rules with the current schema, and apply a
+reviewed plan through your `Velr` connection. See the
+[Rust ontology workflow](https://docs.rs/velr-ontology/latest/velr_ontology/guide/index.html#rust).
+
+| Rule | What Velr checks on a node label or relationship type |
+| --- | --- |
+| Existence, `IS NOT NULL` | The property is present. Setting a property to `null` removes it. |
+| Type, `IS TYPED` or `IS ::` | A present property has the declared native type. Use a separate existence rule with this syntax when the property is required. |
+| Uniqueness, `IS UNIQUE` | Every complete value or tuple is unique. A missing property in the tuple excludes the entity from this check. |
+| Key, `IS KEY` | Every property in the tuple is present and the complete tuple is unique. A single property can form a key. |
+
+Use parenthesized property lists for composite uniqueness and keys, such as
+`REQUIRE (d.site, d.serial) IS KEY`. The short form `REQUIRE model :: STRING
+NOT NULL` declares one required type rule. Velr creates an index owned by each
+uniqueness or key constraint. Inspect it with `SHOW INDEXES YIELD name,
+owningConstraint`. Remove an independent constraint with `DROP CONSTRAINT
+name IF EXISTS`. Dropping it also removes its owned index. Use `SHOW
+CONSTRAINTS YIELD name, type, labelsOrTypes, properties, ownedIndex` to inspect
+the active rules. The [constraint syntax reference](https://docs.rs/velr/0.2.70/velr/query_language/index.html#constraints)
+covers filters, aliasing, optional names, and graph type commands.
+
+### Required values in a data transaction
+
+This example creates the schema first, then writes a reading and supplies its
+required property before committing. `exec_one` can read constraint metadata
+just like a graph query.
+
+```rust
+use velr::{CellRef, Velr};
+
+fn main() -> velr::Result<()> {
+    let db = Velr::open(None)?;
+    db.run("CREATE CONSTRAINT reading_id FOR (r:Reading) REQUIRE r.id IS KEY")?;
+    db.run("CREATE CONSTRAINT reading_value FOR (r:Reading) REQUIRE r.value IS NOT NULL")?;
+    db.run("CREATE CONSTRAINT reading_value_type FOR (r:Reading) REQUIRE r.value IS :: FLOAT")?;
+
+    let tx = db.begin_tx()?;
+    tx.run("CREATE (:Reading {id: 1})")?;
+    tx.run_with_params(
+        "MATCH (r:Reading {id: 1}) SET r.value = $value",
+        velr::params! { value: 21.5_f64 }?,
+    )?;
+    tx.commit()?;
+
+    let mut rules = db.exec_one("SHOW CONSTRAINTS YIELD name ORDER BY name")?;
+    let names = rules.collect(|row| match row[0] {
+        CellRef::Text(name) => Ok(String::from_utf8_lossy(name).into_owned()),
+        _ => Ok(String::new()),
+    })?;
+    assert_eq!(names, ["reading_id", "reading_value", "reading_value_type"]);
+    Ok(())
+}
+```
+
+Keep constraint or graph type changes and graph writes in separate explicit
+transactions. Attempting to mix them rolls back the transaction. Uniqueness is
+checked during writes, including `MERGE`. Existence, property type, and graph
+label requirements are checked before commit. An autocommit write has the
+same checks before it succeeds. Always handle errors from both the write and
+`commit()`. Constraint violations use `ErrorKind::Constraint`. Inspect
+`error.diagnostic()` for details such as `PropertyUniquenessViolation`,
+`PropertyExistenceViolation`, or `PropertyTypeViolation`.
+
+### Native property types
+
+Constraints apply to the full set of durable property kinds represented by
+`velr-types`. The rule checks the stored type. Declare `INTEGER` for integers
+and `FLOAT` for floating-point values. Construct native CAD properties from
+versioned JSON strings with `cadGeometry($geometry)` or
+`affineTransform3($placement)` before saving them.
+
+| Family | Constraint types |
+| --- | --- |
+| Scalars | `BOOLEAN`, `STRING`, `INTEGER`, `FLOAT`, `BYTES` |
+| Temporal | `DATE`, `LOCAL TIME`, `ZONED TIME`, `LOCAL DATETIME`, `ZONED DATETIME`, `DURATION` |
+| Spatial | `POINT`, `GEOMETRY`, `GEOGRAPHY` |
+| CAD | `CAD_GEOMETRY`, `AFFINE_TRANSFORM3` |
+| Lists | `LIST`, or `LIST<BOOLEAN NOT NULL>`, `LIST<STRING NOT NULL>`, `LIST<INTEGER NOT NULL>`, `LIST<FLOAT NOT NULL>` |
+| Vectors | `VECTOR`, or `VECTOR<type>(dimension)` with `INTEGER8`, `INTEGER16`, `INTEGER32`, `INTEGER64`, `FLOAT32`, or `FLOAT64` and dimension `1`–`4096` |
+
+Join alternative types with `|`, for example `INTEGER | STRING`. Bare `LIST`
+and `VECTOR` accept any stored value of the corresponding kind. A qualified
+list requires one supported non-null element type. A qualified vector checks
+both coordinate type and length. For Cypher list writes, use members of one
+compatible type. Keep maps, graph entities, and paths in query results or
+store their individual property values.
+
+### Graph type declarations
+
+Use graph type syntax to group property rules and require labels. Run this
+example on a fresh database. The declaration requires `Device` nodes to also
+have `Asset`, with a required string model and a string serial key.
+`INSTALLED_AT` relationships must start at a `Device`, end at a `Site`, and
+carry a date.
+
+```cypher
+ALTER CURRENT GRAPH TYPE SET {
+  (:Device => :Asset {serial :: STRING IS KEY, model :: STRING NOT NULL}),
+  (:Device =>)-[:INSTALLED_AT => {installed :: DATE NOT NULL}]->(:Site)
+};
+SHOW CURRENT GRAPH TYPE YIELD specification;
+```
+
+Supply required labels in your writes. The rules validate labels and
+endpoints on existing data when declared and on subsequent writes. `SET`
+replaces the full rule set, including standalone constraints. Use `ADD` to
+extend the graph type, `ALTER` to revise selected elements, and `DROP` to
+remove selected elements or named rules. Use graph type commands to manage
+rules declared as part of graph elements. The
+[graph type syntax reference](https://docs.rs/velr/0.2.70/velr/query_language/index.html#constraints)
+describes the scope of each operation and the form returned by `SHOW CURRENT
+GRAPH TYPE`.
+
 ## Quantified path patterns
 
 Bind the starting stop name as the `origin` query parameter. The example
@@ -454,7 +575,7 @@ ORDER BY size(stops)
 The `arrival` group contains the arrival nodes in traversal order.
 `OPTIONAL MATCH` returns null for the group and destination when no path
 qualifies. Use a zero lower bound such as `{0,3}` when a match at the starting
-stop should return an empty group. See [quantified path patterns](https://docs.rs/velr/0.2.69/velr/query_language/index.html#quantified-path-patterns)
+stop should return an empty group. See [quantified path patterns](https://docs.rs/velr/0.2.70/velr/query_language/index.html#quantified-path-patterns)
 for bound and predicate syntax.
 
 ## SEARCH clause
@@ -662,7 +783,7 @@ fn main() -> velr::Result<()> {
 ```
 
 For exact query-time scoring without a native vector index, use the
-Neo4j-compatible scalar function `vector.similarity.cosine(left, right)` inside
+scalar function `vector.similarity.cosine(left, right)` inside
 `WITH`, `WHERE`, `RETURN`, and `ORDER BY`.
 
 For text-to-vector search, register an embedding callback and reference it from
@@ -670,9 +791,8 @@ For text-to-vector search, register an embedding callback and reference it from
 indexed source values change and for text queries passed to
 `CALL db.index.vector.queryNodes(...)`.
 
-`OPTIONS { indexConfig: ... }` configures Velr vector indexes. Prefer the
-Neo4j-style names where they exist; shorter aliases are accepted for existing
-queries and examples.
+`OPTIONS { indexConfig: ... }` configures Velr vector indexes. Use the full
+option names or the shorter aliases listed below.
 
 ```cypher
 OPTIONS {

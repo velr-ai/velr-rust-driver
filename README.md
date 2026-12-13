@@ -260,7 +260,7 @@ Use `is_query_error()` for the Cypher error family and `detail()` to match
 specific reasons through `ErrorDetail`, such as `DeleteConnectedNode`.
 `Error::application(source)` converts application failures without choosing a
 native status and preserves their original source. See the
-[error-handling guide](https://docs.rs/velr/0.2.69/velr/guide/index.html#results-lifetimes-and-threads) for examples.
+[error-handling guide](https://docs.rs/velr/0.2.70/velr/guide/index.html#results-lifetimes-and-threads) for examples.
 Propagate errors from execution, `next_table`, and row consumption. A callback's
 returned error stops iteration and is passed back unchanged.
 
@@ -270,6 +270,32 @@ and explain traces are neither `Send` nor `Sync`; keep them on their creating
 thread. An `Arc<Velr>` does not permit concurrent use of one connection.
 
 ## Features and integrations
+
+### Constraints
+
+Use `db.run` to declare constraints before a data transaction. This example
+requires every `Device` to have a unique serial number and checks the type of
+its model whenever present.
+
+```cypher
+CREATE CONSTRAINT device_serial IF NOT EXISTS
+FOR (d:Device) REQUIRE d.serial IS KEY;
+CREATE CONSTRAINT device_model IF NOT EXISTS
+FOR (d:Device) REQUIRE d.model IS :: STRING;
+MERGE (d:Device {serial: 'D-001'}) SET d.model = 'Surveyor';
+SHOW CONSTRAINTS YIELD name, type ORDER BY name;
+```
+
+Use `db.exec_one` to read `SHOW CONSTRAINTS` results. Nodes and relationships
+support existence, type, uniqueness, and key constraints. Type rules cover
+all stored `velr-types` property kinds, including CAD geometry, affine
+transforms, spatial values, bytes, temporal values, lists, and vectors. Graph
+types can also require node labels and relationship endpoint labels.
+[Constraint guide](https://docs.rs/velr/0.2.70/velr/guide/index.html#constraints)
+
+Use the `velr-ontology` crate with your `Velr` connection to preview and install
+constraints from a YAML or JSON model. See the
+[Velr Ontology guide](https://docs.rs/velr-ontology/latest/velr_ontology/guide/index.html#rust).
 
 ### Quantified path patterns
 
@@ -302,7 +328,7 @@ fn main() -> velr::Result<()> {
 }
 ```
 
-See the [query language reference](https://docs.rs/velr/0.2.69/velr/query_language/index.html#quantified-path-patterns)
+See the [query language reference](https://docs.rs/velr/0.2.70/velr/query_language/index.html#quantified-path-patterns)
 for repetition ranges and predicates.
 
 ### SEARCH clause
@@ -312,7 +338,7 @@ fulltext or vector index. Bind the node/relationship in the pattern, supply
 `FOR` and a required candidate `LIMIT` inside the search parentheses, and use
 `SCORE AS name` when you need scores. Order results explicitly with
 `ORDER BY name DESC`. The examples below create their indexes and bind inputs.
-The [search guide](https://docs.rs/velr/0.2.69/velr/guide/index.html#search-clause) covers filters, pagination, analyzers,
+The [search guide](https://docs.rs/velr/0.2.70/velr/guide/index.html#search-clause) covers filters, pagination, analyzers,
 relationship patterns, and correlated subqueries. Existing search `CALL`
 procedures remain supported; embedder-backed text queries use vector procedures.
 
@@ -344,7 +370,7 @@ fn main() -> velr::Result<()> {
 
 Search accepts terms, phrases, field scoping, boolean grouping, prefixes, and
 boosts. Higher scores rank higher within one query; scores are not normalized.
-Writes keep indexes up to date. See the [fulltext grammar](https://docs.rs/velr/0.2.69/velr/query_language/index.html#fulltext-search).
+Writes keep indexes up to date. See the [fulltext grammar](https://docs.rs/velr/0.2.70/velr/query_language/index.html#fulltext-search).
 
 ### Vector search and embeddings
 
@@ -383,7 +409,7 @@ For text-to-vector indexes, register a connection-owned callback with
 `register_vector_embedder`, then name it in `CREATE VECTOR INDEX ... ON EACH [...]`.
 Return one finite `Vec<f32>` per input, with the requested dimensions and original
 input order. Register the callback on connections that write or query that index.
-The [embedding guide](https://docs.rs/velr/0.2.69/velr/guide/index.html#vector-search) covers callback registration and options.
+The [embedding guide](https://docs.rs/velr/0.2.70/velr/guide/index.html#vector-search) covers callback registration and options.
 
 ### Bulk import from CSV
 
@@ -456,7 +482,7 @@ fn main() -> velr::Result<()> {
 
 The IPC bytes are owned and remain usable after their table closes. Bind calls
 borrow bytes only during the call. For native arrays, add `arrow2 = "0.18"` and
-use `bind_arrow` or `bind_arrow_chunks`; see the [array example](https://docs.rs/velr/0.2.69/velr/guide/index.html#arrow-ipc).
+use `bind_arrow` or `bind_arrow_chunks`; see the [array example](https://docs.rs/velr/0.2.70/velr/guide/index.html#arrow-ipc).
 Export infers column types: structured values become JSON strings in Arrow UTF-8
 columns; numeric types may widen and incompatible mixed kinds become strings.
 Nulls remain null; empty/all-null columns use UTF-8. Inspect the exported schema.
@@ -534,9 +560,9 @@ bundled runtime is used.
 
 ## Reference and support
 
-- [Rust API reference](https://docs.rs/velr/0.2.69/velr/): all types, methods, errors, features, and lifetime rules.
-- [Driver guide](https://docs.rs/velr/0.2.69/velr/guide/index.html): extended search, embedding, Arrow-array, and savepoint examples.
-- [Query language reference](https://docs.rs/velr/0.2.69/velr/query_language/index.html): supported syntax, functions, search options, scoring, and restrictions.
+- [Rust API reference](https://docs.rs/velr/0.2.70/velr/): all types, methods, errors, features, and lifetime rules.
+- [Driver guide](https://docs.rs/velr/0.2.70/velr/guide/index.html): extended search, embedding, Arrow-array, and savepoint examples.
+- [Query language reference](https://docs.rs/velr/0.2.70/velr/query_language/index.html): supported syntax, functions, search options, scoring, and restrictions.
 - [Runnable Rust examples](https://github.com/velr-ai/velr-rust-examples).
 - [Questions and community](https://github.com/velr-ai/velr/discussions).
 - [Bug reports and feature requests](https://github.com/velr-ai/velr/issues).
@@ -545,4 +571,4 @@ bundled runtime is used.
 
 The Rust binding source is MIT licensed. Bundled runtime binaries may be used
 and redistributed unmodified under their separate runtime license. See
-[LICENSE](https://docs.rs/crate/velr/0.2.69/source/LICENSE) and [LICENSE.runtime](https://docs.rs/crate/velr/0.2.69/source/LICENSE.runtime).
+[LICENSE](https://docs.rs/crate/velr/0.2.70/source/LICENSE) and [LICENSE.runtime](https://docs.rs/crate/velr/0.2.70/source/LICENSE.runtime).

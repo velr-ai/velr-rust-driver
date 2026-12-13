@@ -27,6 +27,8 @@ const OTHER_TEMPORAL_DURATION: u8 = 0x15;
 const OTHER_SPATIAL_POINT: u8 = 0x20;
 const OTHER_SPATIAL_GEOMETRY: u8 = 0x21;
 const OTHER_SPATIAL_GEOGRAPHY: u8 = 0x22;
+const OTHER_CAD_GEOMETRY: u8 = 0x23;
+const OTHER_AFFINE_TRANSFORM3: u8 = 0x24;
 const OTHER_VECTOR: u8 = 0x40;
 const OTHER_BYTES: u8 = 0x41;
 
@@ -204,6 +206,14 @@ fn append_property_key(
         PropertyValueRef::Geography(v) => {
             append_other_subtype(out, OTHER_SPATIAL_GEOGRAPHY);
             append_string_payload(out, &v.to_geojson_string()?);
+        }
+        PropertyValueRef::CadGeometry(v) => {
+            append_other_subtype(out, OTHER_CAD_GEOMETRY);
+            append_bytes_terminated(out, &v.encode_blob()?);
+        }
+        PropertyValueRef::AffineTransform3(v) => {
+            append_other_subtype(out, OTHER_AFFINE_TRANSFORM3);
+            append_bytes_terminated(out, &v.encode_blob()?);
         }
         PropertyValueRef::Vector(v) => {
             append_other_subtype(out, OTHER_VECTOR);

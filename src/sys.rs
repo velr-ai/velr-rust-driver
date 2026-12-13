@@ -136,6 +136,8 @@ pub enum velr_property_value_type {
     VELR_PROPERTY_LIST = 14,
     VELR_PROPERTY_VECTOR = 15,
     VELR_PROPERTY_BYTES = 16,
+    VELR_PROPERTY_CAD_GEOMETRY = 17,
+    VELR_PROPERTY_AFFINE_TRANSFORM3 = 18,
 }
 /// SQLite-compatible storage kind for exact property reconstruction.
 #[allow(non_camel_case_types)]

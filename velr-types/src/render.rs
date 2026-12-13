@@ -218,6 +218,8 @@ fn append_property_json(out: &mut String, value: PropertyValueRef<'_>) -> Result
         PropertyValueRef::Point(v) => out.push_str(&v.to_geojson_string()?),
         PropertyValueRef::Geometry(v) => out.push_str(&v.to_geojson_string()?),
         PropertyValueRef::Geography(v) => out.push_str(&v.to_geojson_string()?),
+        PropertyValueRef::CadGeometry(v) => out.push_str(&v.to_json_string()?),
+        PropertyValueRef::AffineTransform3(v) => out.push_str(&v.to_json_string()?),
         PropertyValueRef::List(v) => append_list_json(out, v)?,
         PropertyValueRef::Vector(v) => append_vector_json(out, v),
         PropertyValueRef::Bytes(v) => push_json_string(out, &hex_string(v)),
@@ -258,6 +260,8 @@ fn append_property_display(
         PropertyValueRef::Point(v) => out.push_str(&v.to_geojson_string()?),
         PropertyValueRef::Geometry(v) => out.push_str(&v.to_geojson_string()?),
         PropertyValueRef::Geography(v) => out.push_str(&v.to_geojson_string()?),
+        PropertyValueRef::CadGeometry(v) => out.push_str(&v.to_json_string()?),
+        PropertyValueRef::AffineTransform3(v) => out.push_str(&v.to_json_string()?),
         PropertyValueRef::List(v) => append_list_json(out, v)?,
         PropertyValueRef::Vector(v) => append_vector_json(out, v),
         PropertyValueRef::Bytes(v) => out.push_str(&hex_string(v)),
@@ -271,7 +275,16 @@ fn append_list_json(out: &mut String, list: &ListValue) -> Result<(), RenderErro
         if idx > 0 {
             out.push(',');
         }
-        append_property_json(out, item)?;
+        // JSON has no non-finite numeric literals. Keep the existing public
+        // result convention for compound cells. Typed consumers decode the
+        // packed elements directly.
+        if matches!(list, ListValue::Float64(_))
+            && matches!(item, PropertyValueRef::Float(value) if !value.is_finite())
+        {
+            out.push_str("null");
+        } else {
+            append_property_json(out, item)?;
+        }
     }
     out.push(']');
     Ok(())

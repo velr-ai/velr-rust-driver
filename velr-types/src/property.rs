@@ -6,6 +6,7 @@
 
 #![warn(missing_docs)]
 
+use crate::cad::{AffineTransform3Value, CadGeometryValue};
 use crate::list::ListValue;
 use crate::spatial::{GeographyValue, GeometryValue, PointValue};
 use crate::temporal::{
@@ -47,6 +48,10 @@ pub enum PropertyValue {
     Geometry(GeometryValue),
     /// A geography value.
     Geography(GeographyValue),
+    /// A CAD geometry representation in model space.
+    CadGeometry(Box<CadGeometryValue>),
+    /// A model-space 3D affine transform.
+    AffineTransform3(Box<AffineTransform3Value>),
 
     /// A list of property values.
     List(ListValue),
@@ -89,6 +94,10 @@ pub enum PropertyValueRef<'a> {
     Geometry(&'a GeometryValue),
     /// A geography value.
     Geography(&'a GeographyValue),
+    /// A CAD geometry representation in model space.
+    CadGeometry(&'a CadGeometryValue),
+    /// A model-space 3D affine transform.
+    AffineTransform3(&'a AffineTransform3Value),
 
     /// A list of property values.
     List(&'a ListValue),
@@ -116,9 +125,23 @@ impl PropertyValue {
             Self::Point(v) => PropertyValueRef::Point(v),
             Self::Geometry(v) => PropertyValueRef::Geometry(v),
             Self::Geography(v) => PropertyValueRef::Geography(v),
+            Self::CadGeometry(v) => PropertyValueRef::CadGeometry(v),
+            Self::AffineTransform3(v) => PropertyValueRef::AffineTransform3(v),
             Self::List(v) => PropertyValueRef::List(v),
             Self::Vector(v) => PropertyValueRef::Vector(v),
             Self::Bytes(v) => PropertyValueRef::Bytes(v),
         }
+    }
+}
+
+impl From<CadGeometryValue> for PropertyValue {
+    fn from(value: CadGeometryValue) -> Self {
+        Self::CadGeometry(Box::new(value))
+    }
+}
+
+impl From<AffineTransform3Value> for PropertyValue {
+    fn from(value: AffineTransform3Value) -> Self {
+        Self::AffineTransform3(Box::new(value))
     }
 }
