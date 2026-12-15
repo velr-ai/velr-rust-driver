@@ -524,9 +524,10 @@
 //! }
 //! ```
 //!
-//! Use `explain_with_params` for a parameterized query. `explain_analyze` executes the
-//! query, including writes; use `VelrTx::explain_analyze` and roll back when those
-//! writes should be discarded. `snapshot()` returns owned explain data. Diagnostic
+//! Use `explain_with_params` for a parameterized query. Both `explain` and
+//! `explain_analyze` return plan diagnostics. Graph changes do not persist and
+//! the trace has no actual row counts or execution timings.
+//! `snapshot()` returns owned explain data. Diagnostic
 //! text can change between versions. Use a current-format database for graph queries.
 //!
 //! ## Compatibility and maintenance
@@ -551,10 +552,11 @@
 //!
 //! Migration and `vacuum()` require a writable connection outside an active
 //! transaction; vacuum also requires the current schema. Equivalent commands are
-//! `MIGRATE DATABASE` and `VACUUM DATABASE`. Databases from releases before 0.2.14
-//! must be recreated by re-importing source data. The 0.2.62 runtime supports
-//! migration from legacy schema versions 3 through 9. Reopen read-only connections
-//! after migrating through a writable connection.
+//! `MIGRATE DATABASE` and `VACUUM DATABASE`. New databases use schema version 12.
+//! Migrate databases at versions 3 through 9 and version 11 before running graph
+//! queries. Schema migration is one-way. Keep a database backup if you need to
+//! reopen it in an older runtime. Reopen read-only connections after migration.
+//! Databases created before Velr 0.2.14 require reimporting source data.
 //!
 //! For restricted writable directories, set `VELR_CACHE_DIR` to a writable runtime
 //! cache location before the first connection. The cache filesystem must support
@@ -575,4 +577,4 @@
 //!
 //! The Rust binding source is MIT licensed. Bundled runtime binaries may be used
 //! and redistributed unmodified under their separate runtime license. See
-//! [LICENSE](https://docs.rs/crate/velr/0.2.70/source/LICENSE) and [LICENSE.runtime](https://docs.rs/crate/velr/0.2.70/source/LICENSE.runtime).
+//! [LICENSE](https://docs.rs/crate/velr/0.2.71/source/LICENSE) and [LICENSE.runtime](https://docs.rs/crate/velr/0.2.71/source/LICENSE.runtime).

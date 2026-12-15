@@ -1,6 +1,6 @@
 [package]
 name = "velr-runtime-linux-aarch64"
-version = "0.2.70"
+version = "0.2.71"
 edition = "2021"
 
 description = "Velr native runtime for Linux aarch64"
@@ -12,7 +12,7 @@ documentation = "https://docs.rs/velr"
 include = ["src/**", "prebuilt/**", "build.rs", "Cargo.toml", "LICENSE.runtime"]
 
 [dependencies]
-velr_parser = { package = "velr-parser-linux-aarch64", version = "=0.2.70", path = "parser" }
+velr_parser = { package = "velr-parser-linux-aarch64", version = "=0.2.71", path = "parser" }
 
 [build-dependencies]
 zstd = { version = "0.13", default-features = false }

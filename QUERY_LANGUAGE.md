@@ -18,7 +18,9 @@ CREATE (:Person {name: person.name, age: person.age})
 ```
 
 Drivers accept nulls, booleans, signed 64-bit integers, finite floating-point
-numbers, strings, lists, and maps with string keys. Consult the driver reference
+numbers, NaN, strings, lists, and maps with string keys. NaN also works inside
+parameter lists and maps. To pass an infinity, bind its name as text and use
+`toFloat($value)` in the query. Consult the driver reference
 for the corresponding host-language types and validation errors. Query results
 can additionally contain graph entities, paths, and temporal values; use the
 driver's typed or decoded result APIs to read them.
@@ -111,7 +113,9 @@ Concatenate quantified patterns to apply different quantifiers along one path.
 Place legacy variable-length relationships such as `-[:R*1..3]->` in a
 separate `MATCH` clause when the query also uses a quantified path pattern.
 Use the variable-length relationship syntax with `shortestPath` and
-`allShortestPaths`.
+`allShortestPaths`. A positive lower bound requires distinct endpoints.
+With a zero lower bound, two endpoint variables bound to the same node can
+return a path with one node and no relationships.
 
 ### Lists, maps, and subqueries
 
@@ -127,6 +131,23 @@ accumulator; a null list returns null. A pattern comprehension such as
 Cypher lists stored as properties require a single element type. A list of
 integers and floats is stored as floats. Lists used as intermediate query values
 or returned directly may mix element types.
+
+Flat numeric property lists preserve `NaN`, `Infinity`, and `-Infinity`.
+A property list containing any of these values must be flat and contain only
+numeric members. Use their names as Cypher literals or pass their names as
+strings to `toFloat()`. The literals are case-insensitive, and `Inf` is an
+alias for `Infinity`.
+
+`NaN = NaN` returns `false`, including when list equality compares two NaN
+members. Use `isNaN(value)` to detect NaN. In ascending order, NaN sorts after
+positive infinity and before null. `DISTINCT` and grouping treat NaN values as
+equivalent, including when corresponding members of lists are NaN.
+
+Velr's JSON results encode non-finite floats as `null`, including members of
+lists returned as JSON cells. To read the original float through a driver's
+typed results, project the member directly with `RETURN n.samples[0] AS sample`
+or use `UNWIND` to return one member per row. To carry its value through a JSON
+export, project `toString(n.samples[0])` as text.
 
 List access requires an integer index; map access requires a string key.
 A null index or key returns null. List slices use integer bounds, for example
@@ -179,8 +200,13 @@ RETURN x, doubled
 ```
 
 APOC functions are not supplied by Velr.
-Use numeric `id(entity)` when an entity identifier is needed; `elementId()` is
-not supported.
+Use `elementId(entity)` for the opaque string identifier of a node or
+relationship. It returns null for null. A database's node and relationship
+identifiers are distinct within a transaction. Use application properties as
+durable identifiers. The numeric `id(entity)` function and the legacy entity
+JSON fields retain their formats. A returned node and relationship can carry
+the same legacy `elementId` field. Project `elementId(entity)` explicitly
+when you need the distinct identifiers in a query.
 
 ## Constraints
 
@@ -264,6 +290,13 @@ existing index names. An existing range index on the same label or relationship
 type and property list conflicts with a new uniqueness or key constraint.
 Remove graph element rules with graph-type commands. Existing graph data
 remains in place when you drop a rule.
+
+For single-property node `UNIQUE` and `KEY` constraints, the owned index
+supports full-value string equality seeks, including seeks used to match
+relationship endpoints. For a database that already had these constraints
+before this support, run `MIGRATE DATABASE` on a standalone writable connection
+to build the derived indexes. This index upgrade keeps the schema version at
+12.
 
 ### Supported property types
 
@@ -392,8 +425,12 @@ For replicated databases, submit constraint schema changes as schema-only
 requests to the leader. Constraint replay requires compact schema version 12
 and compatible replicas. Every replica must support constraint schema changes
 before the leader can propose them. Graph-type `ALTER` and `DROP` require V2
-constraint replay support throughout the group. Replicas commit the constraint
-catalog and owned indexes together and maintain them as writes apply.
+constraint replay support throughout the group. Changes to full-value owned
+indexes require V3 constraint replay support. To build missing derived indexes
+on an existing replicated database, run `CREATE CONSTRAINT ... IF NOT EXISTS`
+on the upgraded leader using the name, label, property, and kind of an existing
+single-property node key or uniqueness constraint. Replicas commit the
+constraint catalog and owned indexes together and maintain them as writes apply.
 
 ## Functions
 
@@ -419,7 +456,7 @@ Square brackets in a signature denote optional arguments.
 
 | Function or form | Result |
 |---|---|
-| `size(value)` | Size of a string or list. |
+| `size(value)` | Number of characters in a string, items in a list, or coordinates in a vector. |
 | `head(list)`, `last(list)` | First or last element. |
 | `tail(list)` | List without its first element. |
 | `reverse(value)` | Reversed string or list. |
@@ -472,9 +509,11 @@ legacy relation source. A string supplied as a query parameter is a scalar.
 `left` and `right` require nonnegative integer lengths when text is present.
 
 `toInteger` accepts booleans (`0`/`1`), numbers (truncated toward zero), strings,
-and null. Invalid or unrepresentable numeric/string conversions return null;
-lists and maps raise `TypeError`. `toFloat` accepts numbers, strings, and null;
-invalid or non-finite string conversions return null, while booleans, lists,
+and null. A numeric `NaN` converts to `0`. The string `'NaN'` and other invalid
+or unrepresentable conversions return null. Lists and maps raise `TypeError`.
+`toFloat` accepts numbers, strings, and null.
+Invalid numeric text returns null. The strings `'NaN'`, `'Infinity'`, and
+`'-Infinity'` return the corresponding floating-point values. Booleans, lists,
 and maps raise `TypeError`. `toBoolean` accepts booleans, integers, strings,
 and null. Zero returns `false` and other integers return `true`. The strings
 `'true'` and `'false'` are recognized case-insensitively after trimming
@@ -561,6 +600,7 @@ RETURN cadToJson(p.geometry) AS geometry, cadToJson(p.placement) AS placement
 |---|---|
 | `abs(number)` | Absolute value. |
 | `ceil(number)`, `floor(number)` | Rounded up or down. |
+| `isNaN(number)` | Checks whether a number is `NaN`. Null returns null. |
 | `round(number[, precision])` | Rounded value; precision defaults to zero. |
 | `rand()` | Random floating-point value. |
 | `sign(number)` | Sign of a number. |
@@ -575,18 +615,22 @@ RETURN cadToJson(p.geometry) AS geometry, cadToJson(p.placement) AS placement
 Use `DISTINCT` inside an aggregate to remove repeated inputs.
 `count()` is accepted as an alias of `count(*)`; prefer `count(*)` for portable
 queries. `sum` and `avg` skip nulls and require numeric inputs. Convert numeric
-strings explicitly, for example `sum(toFloat(n.amount))`. With no non-null
-inputs, `sum` returns `0` and `avg` returns null.
+strings explicitly, for example `sum(toFloat(n.amount))`. Both aggregates return
+NaN when the inputs contain NaN or contain both positive and negative infinity.
+With no non-null inputs, `sum` returns `0` and `avg` returns null.
 
-`sqrt`, `floor`, and `round` accept numbers or null; incompatible values raise
-`TypeError`. `round` accepts integer or finite floating-point precision,
-truncating floats toward zero. A negative resulting integer precision, non-finite precision, and a NaN input
-to `round` raise `ArgumentError`. `sqrt` and `floor` propagate NaN.
+`sqrt`, `floor`, and `round` accept numbers or null. Incompatible values raise
+`TypeError`. All three propagate a NaN input. `round` truncates a finite
+floating-point precision toward zero and treats a NaN precision as zero.
+Negative resulting precision and infinite precision raise `ArgumentError`.
 Integer overflow and integer division or modulo by zero raise `ArithmeticError`.
 
-Percentiles require finite numeric inputs and a percentile in `0.0..1.0`,
-inclusive, constant within each group. Null inputs are skipped. Incompatible
-types raise `TypeError`; invalid percentiles raise `ArgumentError`.
+Percentiles accept finite numbers and NaN as values. They skip nulls and sort
+NaN after finite numbers. `percentileDisc` returns NaN if it selects that value,
+and `percentileCont` returns NaN if it selects or interpolates with that value.
+The percentile argument must be constant within each group and in the inclusive
+range `0.0..1.0`. Incompatible types raise `TypeError`, and invalid arguments
+raise `ArgumentError`.
 
 ```cypher
 UNWIND [1, 2, 3] AS value
@@ -788,9 +832,21 @@ index with pending changes, commit or roll back before searching it.
 | List relationship types | `CALL db.relationshipTypes() YIELD relationshipType RETURN relationshipType` |
 | List property keys | `CALL db.propertyKeys() YIELD propertyKey RETURN propertyKey` |
 | Inspect observed graph shape | `SHOW CURRENT GRAPH SHAPE`; use `YIELD`, `WHERE`, and `RETURN` to select fields, or `YIELD *` for all fields. |
-| Inspect a query | `EXPLAIN` or the driver's explain API. `EXPLAIN ANALYZE` executes the query, including writes. |
+| Inspect a query | `EXPLAIN`, `EXPLAIN ANALYZE`, or the driver's explain API. |
 | Apply database migrations | `MIGRATE DATABASE` or the driver's migration API; use a writable connection. Opening a supported older database does not migrate it. |
 | Compact a database | `VACUUM DATABASE` or the driver's maintenance API; requires a writable current-schema database outside a transaction. |
+
+Both explain commands return plan diagnostics. Planning may evaluate
+intermediate steps in a rollback scope. Graph changes do not persist, even if
+an enclosing transaction commits. Traces contain no actual row counts or
+execution timings. Use `EXPLAIN` to inspect native procedure calls.
+
+A standalone procedure call accepts `YIELD *`, for example
+`CALL db.labels() YIELD *`. Name the output columns explicitly when adding
+another clause, as in `CALL db.labels() YIELD label RETURN label`.
+
+The `PROFILE` query prefix and dynamic label or relationship type expressions
+using `$(...)` are unsupported.
 
 Driver row caps limit returned rows per result table. They preserve column
 metadata when zero, honor a query's `LIMIT`, and do not prevent write effects or
@@ -802,6 +858,9 @@ With the current runtime, supported older database formats must be explicitly
 migrated before graph queries or writes. Opening never migrates automatically.
 Use `schema_version()`, `current_schema_version()`, and `needs_migration()` (or
 their language equivalents) to inspect compatibility, then migrate on a writable
-connection. Reopen read-only connections after migration. Catalog introspection
+connection. Schema migration is one-way. An older runtime cannot open a file
+whose schema version is newer than it supports. Keep a database backup before
+migrating if you need to return to the older runtime. Reopen read-only
+connections after migration. Catalog introspection
 describes supported catalogs; it does not imply `SHOW FUNCTIONS` or
 `SHOW PROCEDURES` support.

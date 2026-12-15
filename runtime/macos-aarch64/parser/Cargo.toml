@@ -1,6 +1,6 @@
 [package]
 name = "velr-parser-macos-aarch64"
-version = "0.2.70"
+version = "0.2.71"
 edition = "2021"
 
 description = "Velr native parser and Rust standard library for macOS aarch64"

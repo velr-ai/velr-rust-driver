@@ -1,7 +1,7 @@
 # Rust driver guide
 
-Detailed usage examples complement the [API reference](https://docs.rs/velr/0.2.70/velr/),
-the [getting-started guide](https://docs.rs/velr/0.2.70/velr/getting_started/index.html), and the [query language reference](https://docs.rs/velr/0.2.70/velr/query_language/index.html).
+Detailed usage examples complement the [API reference](https://docs.rs/velr/0.2.71/velr/),
+the [getting-started guide](https://docs.rs/velr/0.2.71/velr/getting_started/index.html), and the [query language reference](https://docs.rs/velr/0.2.71/velr/query_language/index.html).
 
 ## Graph Data Science
 
@@ -202,8 +202,8 @@ fn main() -> velr::Result<()> {
 ```
 
 Check errors from execution and from any subsequent fetch. See the API
-reference for [`QueryOptions`](https://docs.rs/velr/0.2.70/velr/struct.QueryOptions.html)
-and [`CancellationToken`](https://docs.rs/velr/0.2.70/velr/struct.CancellationToken.html).
+reference for [`QueryOptions`](https://docs.rs/velr/0.2.71/velr/struct.QueryOptions.html)
+and [`CancellationToken`](https://docs.rs/velr/0.2.71/velr/struct.CancellationToken.html).
 
 ## Results, lifetimes, and threads
 
@@ -212,6 +212,13 @@ or borrowed `Json` bytes for structured values such as lists, maps, and graph
 entities. Text and JSON are valid only inside the row callback; copy or parse
 them there to retain values. `collect` retains every mapped value in memory;
 use `for_each_row` for results that should be processed incrementally.
+
+Stored numeric property lists can contain `NaN` and infinities. `CellRef::Json`
+represents those members as JSON `null`. To read their original float values,
+project an element such as `n.values[0]` or project each element with `UNWIND`.
+The resulting cells are `CellRef::Float`. Ordinary Rust query parameters require
+finite floats. Bind a string such as `"NaN"`, `"Infinity"`, or `"-Infinity"` and
+call `toFloat($value)` in Cypher to supply these values through a parameter.
 
 ```rust,no_run
 use velr::{CellRef, Velr};
@@ -464,7 +471,7 @@ uniqueness or key constraint. Inspect it with `SHOW INDEXES YIELD name,
 owningConstraint`. Remove an independent constraint with `DROP CONSTRAINT
 name IF EXISTS`. Dropping it also removes its owned index. Use `SHOW
 CONSTRAINTS YIELD name, type, labelsOrTypes, properties, ownedIndex` to inspect
-the active rules. The [constraint syntax reference](https://docs.rs/velr/0.2.70/velr/query_language/index.html#constraints)
+the active rules. The [constraint syntax reference](https://docs.rs/velr/0.2.71/velr/query_language/index.html#constraints)
 covers filters, aliasing, optional names, and graph type commands.
 
 ### Required values in a data transaction
@@ -555,7 +562,7 @@ replaces the full rule set, including standalone constraints. Use `ADD` to
 extend the graph type, `ALTER` to revise selected elements, and `DROP` to
 remove selected elements or named rules. Use graph type commands to manage
 rules declared as part of graph elements. The
-[graph type syntax reference](https://docs.rs/velr/0.2.70/velr/query_language/index.html#constraints)
+[graph type syntax reference](https://docs.rs/velr/0.2.71/velr/query_language/index.html#constraints)
 describes the scope of each operation and the form returned by `SHOW CURRENT
 GRAPH TYPE`.
 
@@ -575,7 +582,7 @@ ORDER BY size(stops)
 The `arrival` group contains the arrival nodes in traversal order.
 `OPTIONAL MATCH` returns null for the group and destination when no path
 qualifies. Use a zero lower bound such as `{0,3}` when a match at the starting
-stop should return an empty group. See [quantified path patterns](https://docs.rs/velr/0.2.70/velr/query_language/index.html#quantified-path-patterns)
+stop should return an empty group. See [quantified path patterns](https://docs.rs/velr/0.2.71/velr/query_language/index.html#quantified-path-patterns)
 for bound and predicate syntax.
 
 ## SEARCH clause
@@ -1026,9 +1033,11 @@ Inspect the returned `ExplainTrace` programmatically or render it as a compact
 string for logging and debugging.
 
 Use `explain_with_params(query, params)` for queries with bound parameters.
-`explain_analyze` executes the query, including writes; use it inside a transaction
-that you roll back when those changes should be discarded. The trace exposes
-zero-based plan, step, and statement accessors, plus `snapshot()` for owned data
+Both `explain` and `explain_analyze` return plan diagnostics. Planning may evaluate
+intermediate steps in a rollback scope. Graph changes do not persist, even if an
+enclosing transaction commits. The trace has no actual row counts or execution
+timings. It exposes zero-based plan, step, and statement accessors, plus
+`snapshot()` for owned data
 and `write_compact()` for writing a readable trace. Generated plan details can
 change between releases.
 
@@ -1078,7 +1087,8 @@ to all supported values; callers do not need a separate property API.
 
 Velr never migrates an existing database automatically. When opening an
 older database, check `needs_migration()` and call `migrate()` before graph
-queries, including reads:
+queries, including reads. Schema migration is one-way. Keep a database backup
+if you need to reopen it in an older runtime.
 
 ```rust,no_run
 use velr::{MigrationStatus, Velr};

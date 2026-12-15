@@ -214,6 +214,13 @@
 //! them there to retain values. `collect` retains every mapped value in memory;
 //! use `for_each_row` for results that should be processed incrementally.
 //!
+//! Stored numeric property lists can contain `NaN` and infinities. `CellRef::Json`
+//! represents those members as JSON `null`. To read their original float values,
+//! project an element such as `n.values[0]` or project each element with `UNWIND`.
+//! The resulting cells are `CellRef::Float`. Ordinary Rust query parameters require
+//! finite floats. Bind a string such as `"NaN"`, `"Infinity"`, or `"-Infinity"` and
+//! call `toFloat($value)` in Cypher to supply these values through a parameter.
+//!
 //! ```rust,no_run
 //! use velr::{CellRef, Velr};
 //!
@@ -1030,9 +1037,11 @@
 //! string for logging and debugging.
 //!
 //! Use `explain_with_params(query, params)` for queries with bound parameters.
-//! `explain_analyze` executes the query, including writes; use it inside a transaction
-//! that you roll back when those changes should be discarded. The trace exposes
-//! zero-based plan, step, and statement accessors, plus `snapshot()` for owned data
+//! Both `explain` and `explain_analyze` return plan diagnostics. Planning may evaluate
+//! intermediate steps in a rollback scope. Graph changes do not persist, even if an
+//! enclosing transaction commits. The trace has no actual row counts or execution
+//! timings. It exposes zero-based plan, step, and statement accessors, plus
+//! `snapshot()` for owned data
 //! and `write_compact()` for writing a readable trace. Generated plan details can
 //! change between releases.
 //!
@@ -1082,7 +1091,8 @@
 //!
 //! Velr never migrates an existing database automatically. When opening an
 //! older database, check `needs_migration()` and call `migrate()` before graph
-//! queries, including reads:
+//! queries, including reads. Schema migration is one-way. Keep a database backup
+//! if you need to reopen it in an older runtime.
 //!
 //! ```rust,no_run
 //! use velr::{MigrationStatus, Velr};

@@ -8,8 +8,8 @@ use std::{
 
 use serde_json::Value;
 use velr::{
-    CellRef, CreateOptions, PropertyValue, PropertyValueRef, QueryOptions, QueryParams, QueryValue,
-    VectorEmbeddingInput, VectorEmbeddingPurpose, VectorEntityKind, Velr,
+    CellRef, CreateOptions, ErrorDetail, PropertyValue, PropertyValueRef, QueryOptions,
+    QueryParams, QueryValue, VectorEmbeddingInput, VectorEmbeddingPurpose, VectorEntityKind, Velr,
 };
 
 #[derive(Debug, PartialEq)]
@@ -122,6 +122,62 @@ fn create_inline_edge_properties_and_reopen() -> velr::Result<()> {
         .err()
         .expect("reject NUL in name");
     assert!(error.message.contains("contains NUL"));
+    Ok(())
+}
+
+#[test]
+fn nonfinite_property_lists_preserve_scalar_results_and_use_json_nulls() -> velr::Result<()> {
+    let file = TempDbPath::new("nonfinite-property-list");
+    let path = file.path.to_str().expect("UTF-8 test database path");
+    let db = Velr::open(Some(path))?;
+    assert_eq!(db.schema_version()?, db.current_schema_version()?);
+
+    db.run("CREATE (:NumericProbe {values: [NaN, 1.0]})")?;
+    let params = QueryParams::new()
+        .with("positive", "Infinity")?
+        .with("negative", "-Infinity")?;
+    db.run_with_params(
+        "MATCH (n:NumericProbe)
+         SET n.values = [n.values[0], toFloat($positive), toFloat($negative), n.values[1]]",
+        params,
+    )?;
+    let error = db
+        .run("MATCH (n:NumericProbe) SET n.touched = true, n.values = [toFloat('NaN'), null]")
+        .unwrap_err();
+    assert_eq!(error.detail(), Some(ErrorDetail::InvalidPropertyType));
+    drop(db);
+
+    let reopened = Velr::open_readonly(path)?;
+    let mut table = reopened.exec_one(
+        "MATCH (n:NumericProbe)
+         RETURN n.values, n.values[0], n.values[1], n.values[2], n.values[3],
+                isNaN(n.values[0]), n.touched",
+    )?;
+    let mut count = 0;
+    table.for_each_row(|row| {
+        let [
+            CellRef::Json(json),
+            CellRef::Float(nan),
+            CellRef::Float(positive),
+            CellRef::Float(negative),
+            CellRef::Float(finite),
+            CellRef::Bool(true),
+            CellRef::Null,
+        ] = row
+        else {
+            panic!("unexpected row: {row:?}");
+        };
+        let list: Value = serde_json::from_slice(json).expect("valid JSON list");
+        assert_eq!(list, serde_json::json!([null, null, null, 1.0]));
+        assert!(nan.is_nan());
+        assert_eq!(
+            (*positive, *negative, *finite),
+            (f64::INFINITY, f64::NEG_INFINITY, 1.0)
+        );
+        count += 1;
+        Ok(())
+    })?;
+    assert_eq!(count, 1);
     Ok(())
 }
 
@@ -367,6 +423,58 @@ fn query_params_shortcut_preserves_string_values_non_tx() -> velr::Result<()> {
             Owned::Text(b"MATCH (n) RETURN n".to_vec())
         ]]
     );
+    Ok(())
+}
+
+#[test]
+fn query_params_preserve_scalar_nested_and_row_map_nan() -> velr::Result<()> {
+    let db = Velr::open(None)?;
+    let nested = BTreeMap::from([(
+        "values".to_owned(),
+        QueryValue::List(vec![
+            QueryValue::Float(f64::NAN),
+            QueryValue::String("NaN".into()),
+            QueryValue::Null,
+        ]),
+    )]);
+    let params = QueryParams::new()
+        .with("number", f32::NAN)?
+        .with("nested", nested)?;
+    let mut table = db.exec_one_with_params(
+        "RETURN isNaN($number), isNaN($nested.values[0]), $nested.values[1], $nested.values[2]",
+        params,
+    )?;
+    let rows = table.collect(|row| Ok(row.iter().map(own_cell).collect::<Vec<_>>()))?;
+    assert_eq!(
+        rows,
+        vec![vec![
+            Owned::Bool(true),
+            Owned::Bool(true),
+            Owned::Text(b"NaN".to_vec()),
+            Owned::Null
+        ]]
+    );
+    drop(table);
+
+    let tx = db.begin_tx()?;
+    let row = BTreeMap::from([
+        ("number".to_owned(), QueryValue::Float(f64::NAN)),
+        (
+            "nested".to_owned(),
+            QueryValue::List(vec![QueryValue::Float(f64::NAN)]),
+        ),
+    ]);
+    let params = QueryParams::new().with("rows", vec![row])?;
+    tx.run_with_params(
+        "UNWIND $rows AS row CREATE (:BoundNaN {values: [row.number, row.nested[0]]})",
+        params,
+    )?;
+    let mut table =
+        tx.exec_one("MATCH (n:BoundNaN) RETURN isNaN(n.values[0]), isNaN(n.values[1])")?;
+    let rows = table.collect(|row| Ok(row.iter().map(own_cell).collect::<Vec<_>>()))?;
+    assert_eq!(rows, vec![vec![Owned::Bool(true), Owned::Bool(true)]]);
+    drop(table);
+    tx.rollback()?;
     Ok(())
 }
 

@@ -106,7 +106,8 @@ Element `i` uses byte `i / 8` and bit `i % 8`. A validity bit of one
 means present and a value bit of one means true. The writer sets unused
 bitmap bits, Boolean value bits for null elements and numeric slots for null
 elements to zero. A null element still has a slot in the numeric payload.
-The `f64` writer rejects non-finite elements.
+The `f64` writer preserves infinities and signed zero. It writes any NaN
+using the canonical NaN bit pattern.
 
 For example, the Boolean list `[true, null, false, true]` is
 `36 04 00 00 00 01 00 00 00 0d 09`. The validity and value bitmaps are

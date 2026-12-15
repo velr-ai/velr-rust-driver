@@ -536,7 +536,7 @@ impl std::error::Error for Error {
 /// `QueryValue::String("RETURN 1".to_string())` is a Cypher string value, not executable text.
 ///
 /// This covers the openCypher parameter value surface: `null`, booleans, signed 64-bit integers,
-/// finite floats, strings, lists, and maps with string keys.
+/// finite floats and NaN, strings, lists, and maps with string keys.
 #[derive(Debug, Clone, PartialEq)]
 pub enum QueryValue {
     /// The Cypher `null` value.
@@ -572,7 +572,7 @@ pub struct QueryParams {
 /// Error returned while constructing or binding query parameters.
 ///
 /// Parameter names must be non-empty and omit the leading `$`; values must fit their
-/// Cypher types, including signed 64-bit integers and finite floating-point numbers.
+/// Cypher types, including signed 64-bit integers, finite floats, and NaN.
 /// Display this error to obtain its diagnostic, or convert it into [`Error`] with `?`.
 ///
 /// A parameter referenced in a query but absent from [`QueryParams`] is reported during
@@ -608,7 +608,7 @@ impl From<QueryParamError> for Error {
 /// Fallible conversion from a Rust value into a Cypher parameter value.
 ///
 /// Implementations are provided for `QueryValue`, `()`, `Option<T>`, booleans, signed and
-/// unsigned integer types that fit in Cypher `INTEGER`, `f32`/`f64` finite floats, `String`,
+/// unsigned integer types that fit in Cypher `INTEGER`, `f32`/`f64` finite floats and NaN, `String`,
 /// `&str`, `Vec<T>`, `BTreeMap<String, T>`, `HashMap<String, T>`, and `serde_json::Value`.
 pub trait TryIntoQueryValue {
     /// Convert this Rust value into a Cypher parameter value.
@@ -616,7 +616,7 @@ pub trait TryIntoQueryValue {
     /// # Errors
     ///
     /// Returns [`QueryParamError`] for integers outside the signed 64-bit range,
-    /// non-finite floats, or invalid values nested inside lists and maps.
+    /// infinities, or invalid values nested inside lists and maps.
     fn try_into_query_value(self) -> std::result::Result<QueryValue, QueryParamError>;
 }
 
@@ -893,9 +893,9 @@ unsigned_int_value!(u8, u16, u32, u64, usize);
 
 impl TryIntoQueryValue for f64 {
     fn try_into_query_value(self) -> std::result::Result<QueryValue, QueryParamError> {
-        if !self.is_finite() {
+        if self.is_infinite() {
             return Err(QueryParamError::new(
-                "floating point query parameters must be finite",
+                "floating point query parameters cannot be infinite",
             ));
         }
         Ok(QueryValue::Float(self))
@@ -904,9 +904,9 @@ impl TryIntoQueryValue for f64 {
 
 impl TryIntoQueryValue for f32 {
     fn try_into_query_value(self) -> std::result::Result<QueryValue, QueryParamError> {
-        if !self.is_finite() {
+        if self.is_infinite() {
             return Err(QueryParamError::new(
-                "floating point query parameters must be finite",
+                "floating point query parameters cannot be infinite",
             ));
         }
         Ok(QueryValue::Float(f64::from(self)))
@@ -1016,8 +1016,8 @@ impl TryIntoQueryValue for JsonValue {
 
 fn validate_query_value(value: &QueryValue) -> std::result::Result<(), QueryParamError> {
     match value {
-        QueryValue::Float(value) if !value.is_finite() => Err(QueryParamError::new(
-            "floating point query parameters must be finite",
+        QueryValue::Float(value) if value.is_infinite() => Err(QueryParamError::new(
+            "floating point query parameters cannot be infinite",
         )),
         QueryValue::List(values) => {
             for value in values {
@@ -1035,26 +1035,81 @@ fn validate_query_value(value: &QueryValue) -> std::result::Result<(), QueryPara
     }
 }
 
-fn query_value_to_json(value: &QueryValue) -> JsonValue {
-    match value {
+fn query_value_to_json(value: &QueryValue) -> Option<JsonValue> {
+    Some(match value {
         QueryValue::Null => JsonValue::Null,
         QueryValue::Bool(value) => JsonValue::Bool(*value),
         QueryValue::Integer(value) => JsonValue::Number(serde_json::Number::from(*value)),
-        QueryValue::Float(value) => JsonValue::Number(
-            serde_json::Number::from_f64(*value)
-                .expect("QueryValue::Float is validated to be finite"),
-        ),
+        QueryValue::Float(value) => JsonValue::Number(serde_json::Number::from_f64(*value)?),
         QueryValue::String(value) => JsonValue::String(value.clone()),
-        QueryValue::List(values) => {
-            JsonValue::Array(values.iter().map(query_value_to_json).collect())
-        }
+        QueryValue::List(values) => JsonValue::Array(
+            values
+                .iter()
+                .map(query_value_to_json)
+                .collect::<Option<_>>()?,
+        ),
         QueryValue::Map(values) => JsonValue::Object(
             values
                 .iter()
-                .map(|(key, value)| (key.clone(), query_value_to_json(value)))
+                .map(|(key, value)| Some((key.clone(), query_value_to_json(value)?)))
+                .collect::<Option<_>>()?,
+        ),
+    })
+}
+
+fn replace_query_param_nan(
+    value: &QueryValue,
+    path: &mut Vec<JsonValue>,
+    nan_paths: &mut Vec<(Vec<JsonValue>, &'static str)>,
+) -> JsonValue {
+    match value {
+        QueryValue::Float(value) if value.is_nan() => {
+            nan_paths.push((path.clone(), "NaN"));
+            JsonValue::Null
+        }
+        QueryValue::List(values) => JsonValue::Array(
+            values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    path.push(JsonValue::from(index));
+                    let value = replace_query_param_nan(value, path, nan_paths);
+                    path.pop();
+                    value
+                })
                 .collect(),
         ),
+        QueryValue::Map(values) => JsonValue::Object(
+            values
+                .iter()
+                .map(|(key, value)| {
+                    path.push(JsonValue::from(key.as_str()));
+                    let value = replace_query_param_nan(value, path, nan_paths);
+                    path.pop();
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        value => query_value_to_json(value).expect("query parameters reject infinities"),
     }
+}
+
+fn query_param_json_bytes(value: &QueryValue) -> Result<Vec<u8>> {
+    let encoded = if let Some(value) = query_value_to_json(value) {
+        serde_json::to_vec(&value)
+    } else {
+        // A raw prefix distinguishes this envelope from every regular JSON value.
+        let mut bytes = b"\0velr-param-v1\n".to_vec();
+        let mut nan_paths = Vec::new();
+        let value = replace_query_param_nan(value, &mut Vec::new(), &mut nan_paths);
+        serde_json::to_writer(&mut bytes, &(value, nan_paths)).map(|()| bytes)
+    };
+    encoded.map_err(|error| {
+        Error::new(
+            ffi::velr_code::VELR_EERR as i32,
+            format!("failed to encode query parameter JSON: {error}"),
+        )
+    })
 }
 
 fn missing_runtime_symbol(name: &str) -> Error {
@@ -1287,12 +1342,7 @@ impl RawQueryParams {
         value: &QueryValue,
         err: &mut *mut c_char,
     ) -> Result<ffi::velr_code> {
-        let json = serde_json::to_vec(&query_value_to_json(value)).map_err(|e| {
-            Error::new(
-                ffi::velr_code::VELR_EERR as i32,
-                format!("failed to encode query parameter JSON: {e}"),
-            )
-        })?;
+        let json = query_param_json_bytes(value)?;
         Ok(unsafe {
             (a.velr_query_params_set_json)(self.ptr.as_ptr(), name, raw_strview(&json), err)
         })
@@ -1863,12 +1913,7 @@ fn push_packed_param_cell(
             bytes.extend_from_slice(value.as_bytes());
         }
         QueryValue::List(_) | QueryValue::Map(_) => {
-            let json = serde_json::to_vec(&query_value_to_json(value)).map_err(|e| {
-                Error::new(
-                    ffi::velr_code::VELR_EERR as i32,
-                    format!("failed to encode query parameter JSON: {e}"),
-                )
-            })?;
+            let json = query_param_json_bytes(value)?;
             cell_types.push(ffi::velr_cell_type::VELR_JSON);
             i64_values.push(0);
             f64_values.push(0.0);
@@ -1933,12 +1978,7 @@ fn query_value_to_ffi_cell(
             len: value.len(),
         },
         QueryValue::List(_) | QueryValue::Map(_) => {
-            let json = serde_json::to_vec(&query_value_to_json(value)).map_err(|e| {
-                Error::new(
-                    ffi::velr_code::VELR_EERR as i32,
-                    format!("failed to encode query parameter JSON: {e}"),
-                )
-            })?;
+            let json = query_param_json_bytes(value)?;
             json_buffers.push(json);
             let json = json_buffers.last().expect("just pushed JSON buffer");
             ffi::velr_cell {
@@ -3893,9 +3933,9 @@ impl Velr {
 
     /// Build an EXPLAIN ANALYZE trace for `openCypher`.
     ///
-    /// This executes the query, including its writes. Use [`Velr::explain`] when
-    /// execution is not intended, or [`VelrTx::explain_analyze`] inside a transaction
-    /// that you can roll back.
+    /// Planning may evaluate intermediate steps in a rollback scope. Graph
+    /// changes do not persist. The trace has no actual row counts or execution
+    /// timings.
     ///
     /// # Errors
     ///
@@ -4944,9 +4984,9 @@ impl<'db> VelrTx<'db> {
 
     /// Build an EXPLAIN ANALYZE trace for `openCypher`.
     ///
-    /// Executes the query inside this transaction, including writes. Roll back
-    /// the transaction to discard those changes, or use [`VelrTx::explain`] to
-    /// inspect a plan without executing the query.
+    /// Planning may evaluate intermediate steps in a rollback scope. Graph
+    /// changes do not persist, even if this transaction commits. The trace has
+    /// no actual row counts or execution timings.
     ///
     /// # Errors
     ///
